@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <commons/log.h>
 #include <commons/config.h>
+#include <pthread.h>
 
 int esperar_cliente(t_log* logger, const char* name, int socket_servidor) ;
 
