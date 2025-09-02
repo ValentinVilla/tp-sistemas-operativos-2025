@@ -8,4 +8,18 @@
 
 int esperar_cliente(t_log* logger, const char* name, int socket_servidor) ;
 
+
+//===================PROTOCOLOS======================//
+typedef enum
+{
+	HANDSHAKE,
+	
+}op_code;
+
+typedef struct
+{
+	int size;
+	void* stream;
+} t_buffer;
+
 #endif

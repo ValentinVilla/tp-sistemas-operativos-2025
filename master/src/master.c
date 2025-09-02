@@ -40,3 +40,69 @@ void server_escuchar_worker(){
         
     }
 }
+
+
+void atender_master_worker(int* socket_ptr) {
+    int socket = *socket_ptr;
+    free(socket_ptr); 
+
+    op_code cop;
+    t_buffer* un_buffer;
+
+    while (1) {
+        
+        if (recv(socket, &cop, sizeof(op_code), 0) <= 0) {
+            log_info(master_logger, "Worker desconectado. Socket: %d", socket);
+            break;
+        }
+
+        log_info(master_logger, "Código de operación recibido del Worker: %d", cop);
+
+        switch(cop) {
+            case HANDSHAKE: {
+               
+                t_worker* nuevo_worker = malloc(sizeof(t_worker));
+
+                un_buffer = recv_buffer(socket);
+                if (!un_buffer) {
+                    log_error(master_logger, "Error al recibir buffer HANDSHAKE del Worker");
+                    free(nuevo_worker);
+                    break;
+                }
+
+                int identificador = extraer_int_buffer(un_buffer);
+
+                nuevo_worker->id = identificador;       //creamos el worker
+                nuevo_worker->socket_fd = socket;
+
+
+                log_info(master_logger, "Handshake recibido de Worker: %d con socket %d", identificador, socket);
+
+                free(un_buffer);
+                break;
+            }
+
+            default:
+                log_warning(master_logger, "Mensaje desconocido del Worker. Socket: %d", socket);
+                break;
+        }
+    }
+
+
+    /*pthread_mutex_lock(&mutex_lista_workers_conectados);
+    for (int i = 0; i < list_size(lista_workers_conectados); i++) {
+        t_worker* w = list_get(lista_workers_conectados, i);
+        if (w->socket_fd == socket) {
+            list_remove(lista_workers_conectados, i);
+            free(w);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_lista_workers_conectados);*/
+
+    close(socket);
+    pthread_exit(NULL);
+}
+
+
+//TODO estas ultimas 2 funciones, pasar  aun archivo de conexiones aparte

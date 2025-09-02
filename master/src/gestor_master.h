@@ -14,6 +14,11 @@ extern char* ALGORITMO_PLANIFICACION;
 extern char* TIEMPO_AGING;
 extern char* LOG_LEVEL;
 
+typedef struct {
+    int id;            //nombre y que se yo...
+    int socket_fd;         
+} t_worker;
+
 
 
 #endif
