@@ -1,25 +1,24 @@
 #include "master.h"
 
-void server_escuchar_query_control()
+void esperar_query()
 {
+    log_info(master_logger, "ESPERANDO COMUNICACION QUERY-CONTROL");
+
     while (1)
     {
-        int query_socket = esperar_cliente(master_logger, "Master Server Query Controls", PUERTO_ESCUCHA);
-        if (query_socket != -1)
+        int query_socket = accept(socket_servidor, NULL, NULL);
+        // TODO: Validacion de error?
+        log_info(master_logger, "## Kernel Conectado - FD: <%d>", query_socket);
+
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, atender_master_query_control, (void *)(intptr_t) (query_socket)))
         {
-            int *socket_cliente_ptr = malloc(sizeof(int));
-            *socket_cliente_ptr = query_socket;
-
-            pthread_t hilo;
-
-            if (pthread_create(&hilo, NULL, atender_master_query_control, socket_cliente_ptr) != 0)
-            {
-                log_error(master_logger, "Error al crear hilo para Query Control");
-                close(query_socket);
-                free(socket_cliente_ptr);
-                continue;
-            }
-            pthread_detach(hilo);
+            log_error(master_logger, "Error al crear hilo para Kernel");
+            close(query_socket); // Cierra el socket si no se pudo crear el hilo.
+        }
+        else
+        {
+            pthread_detach(thread);
         }
     }
 }
@@ -79,13 +78,12 @@ int main(int argc, char *argv[])
 {
     iniciar_master("master.config");
 
-    pthread_t hilo_servidor;
-    if (pthread_create(&hilo_servidor, NULL, (void *)server_escuchar_query_control, NULL) != 0)
-    {
-        perror("Error al crear hilo del servidor");
-        return 1;
-    }
+    socket_servidor = iniciar_servidor(master_logger, "Master Server", PUERTO_ESCUCHA);
 
-    pthread_join(hilo_servidor, NULL);
+    pthread_t hilo_espera_query;
+
+    pthread_create(&hilo_espera_query, NULL, (void *)esperar_query, NULL);
+    pthread_join(hilo_espera_query,NULL);
+
     return 0;
 }

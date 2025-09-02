@@ -7,9 +7,10 @@
 
 extern t_log* master_logger;
 extern t_config* master_config;
+extern int socket_servidor;
 
 //==========COINFIG============//
-extern int PUERTO_ESCUCHA;
+extern char* PUERTO_ESCUCHA;
 extern char* ALGORITMO_PLANIFICACION;
 extern char* TIEMPO_AGING;
 extern char* LOG_LEVEL;

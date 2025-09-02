@@ -12,7 +12,7 @@ void iniciar_config(char* ruta){
 		log_info(master_logger,  "No se pudo cargar la config.");
 		return;
 	}
-    PUERTO_ESCUCHA = config_get_int_value(master_config, "PUERTO_ESCUCHA");
+    PUERTO_ESCUCHA = config_get_string_value(master_config, "PUERTO_ESCUCHA");
     ALGORITMO_PLANIFICACION = config_get_string_value(master_config, "ALGORITMO_PLANIFICACION");
     TIEMPO_AGING = config_get_string_value(master_config, "TIEMPO_AGING");
     LOG_LEVEL = config_get_string_value(master_config, "LOG_LEVEL");

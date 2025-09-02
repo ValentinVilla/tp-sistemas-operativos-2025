@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include <unistd.h>
+#include <string.h>
 
 typedef struct
 {
@@ -17,6 +18,7 @@ typedef struct
 	void* stream;
 } t_buffer;
 
+int iniciar_servidor(t_log *logger, const char *name, char *puerto);
 int esperar_cliente(t_log* logger, const char* name, int socket_servidor);
 
 t_buffer* recv_buffer(int socket_cliente);

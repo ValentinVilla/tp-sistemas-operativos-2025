@@ -4,7 +4,7 @@
 #include "gestor_master.h"
 #include "inicializar_estructuras.h"
 
-void server_escuchar_query_control();
+void esperar_query();
 void* atender_master_query_control(void* socket_ptr_arg);
 
 
