@@ -7,7 +7,19 @@
 #include <commons/config.h>
 #include <pthread.h>
 
-int esperar_cliente(t_log* logger, const char* name, int socket_servidor) ;
+#include <sys/socket.h>
+#include <netdb.h>
+#include <unistd.h>
+
+typedef struct
+{
+	int size;
+	void* stream;
+} t_buffer;
+
+int esperar_cliente(t_log* logger, const char* name, int socket_servidor);
+
+t_buffer* recv_buffer(int socket_cliente);
 
 
 //===================PROTOCOLOS======================//
@@ -17,10 +29,11 @@ typedef enum
 	
 }op_code;
 
-typedef struct
-{
-	int size;
-	void* stream;
-} t_buffer;
+
+
+
+
+
+
 
 #endif
