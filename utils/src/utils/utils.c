@@ -2,7 +2,6 @@
 
 int iniciar_servidor(t_log *logger, const char *name, char *puerto)
 {
-	t_log* logger_recibido = logger;
 	int socket_servidor;
 	struct addrinfo hints, *servinfo;
 
