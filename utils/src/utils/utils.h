@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <commons/log.h>
 #include <commons/config.h>
+#include<commons/collections/list.h>
 #include <pthread.h>
 
 #include <sys/socket.h>
@@ -14,7 +15,9 @@
 
 typedef enum
 {
-	HANDSHAKE,
+	HANDSHAKE_QC,
+	HANDSHAKE_WORKER,
+	AVISO_FINALIZACION
 	
 }op_code;
 

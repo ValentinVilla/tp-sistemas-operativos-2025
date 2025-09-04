@@ -12,10 +12,10 @@ int main(int argc, char *argv[])
 
 
     t_buffer* un_buffer = crear_buffer();
-    add_string_to_buffer(un_buffer, archivo_config);
+
     add_string_to_buffer(un_buffer, archivo_query);
     add_int_to_buffer(un_buffer, prioridad);
-    t_paquete* un_paquete = crear_paquete(HANDSHAKE, un_buffer); //poner otro mensaj != a HANDSHAKE y hacer una funcion para todo esto
+    t_paquete* un_paquete = crear_paquete(HANDSHAKE_QC, un_buffer); //poner otro mensaj != a HANDSHAKE y hacer una funcion para todo esto
     enviar_paquete(un_paquete, socket_qc);
 
     while (1)

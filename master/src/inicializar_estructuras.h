@@ -5,5 +5,7 @@
 
 void iniciar_master(char *ruta_config);
 void iniciar_config(char* ruta);
+void inicializar_listas();
+void inicializar_mutex();
 
 #endif

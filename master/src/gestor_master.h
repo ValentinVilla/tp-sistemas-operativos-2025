@@ -5,17 +5,27 @@
 #include <stdio.h>
 #include <stdbool.h>           
 #include <utils/utils.h>
+#include "conexiones-master.h"
 
 //enums
 typedef enum {
-    NEW = 0,
+    NEW,
     READY,
     EXEC,
     EXIT
 } estado_t;
 
-//globales
 
+//MUTEX
+extern uint32_t query_next_id;
+extern pthread_mutex_t mx_query_id;
+
+extern pthread_mutex_t mx_ready;
+extern pthread_mutex_t mx_exec;
+extern pthread_mutex_t mx_exit;
+extern pthread_mutex_t mx_workers;
+
+//GLOBALES
 extern t_log* master_logger;
 extern t_config* master_config;
 extern int socket_servidor;
@@ -32,26 +42,37 @@ typedef struct {
     int id;            //lo pasa el worker al conectar
     int socket_fd;     //socket con ese worker
     bool ocupado;      //true si está ejecutando una query
-    int query_id;      //id de la query que está corriendo o -1
+    uint32_t query_id;      //id de la query que está corriendo o -1
 } t_worker;
 
 typedef struct {
-    int id;            //lo asigna el master al conectar
+    //int id;            //lo asigna el master al conectar
     int fd;            //socket con ese qc
     bool conectado;    //estado actual
 }t_qc;
 
 typedef struct{
-    int query_id;      //lo asigna el master y es autoincremental
-    int qc_id;         //qc que disparó la query
+    uint32_t query_id;      //lo asigna el master y es autoincremental
+    //int qc_id;         //qc que disparó la query
     int prioridad;     // 0 es la mas alta
     estado_t estado;        //NEW ->READY -> EXEC -> EXIT
     char *path;        //path del archivo .query
-    int pc;            //proxima linea del .query
-    int worker_id;     //worker que está ejecutando la query (-1 si no está asignada)
+    //int pc;            //proxima linea del .query
+    //int worker_id;     //worker que está ejecutando la query (-1 si no está asignada)
 }query_t;              //sería como el PCB
 
-//static int siguiente_id_query = 0;
-//tiene que tener un mutex para evitar race condiction
-//static pthread_mutex_t mutex_id_query = PTHREAD_MUTEX_INITIALIZER; //nose si va con "static" ni idea
+//listas
+
+extern t_list* lista_ready;
+extern t_list* lista_exec;
+extern t_list* lista_exit;
+extern t_list* workers_conectados;
+
+//funciones
+
+uint32_t asignar_query_id();
+void manejar_desconexion_qc(query_t* query, int qc_socket);
+bool _misma_query(void* elem);
+
+
 #endif
