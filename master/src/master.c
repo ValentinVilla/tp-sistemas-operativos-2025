@@ -43,6 +43,14 @@ void atender_master_query_control(int socket)
         switch (cop) {
             case HANDSHAKE: {
                 un_buffer = recv_buffer(socket);
+
+                //para probar que llegue todo bien
+
+                char* archivo_config = extraer_string_de_buffer(un_buffer);
+                char* archivo_query = extraer_string_de_buffer(un_buffer);
+                int* prioridad = extraer_int_de_buffer(un_buffer);
+                
+
                 if (!un_buffer) {
                     log_error(master_logger, "Error al recibir buffer HANDSHAKE del Query Control");
                     break;
@@ -53,6 +61,9 @@ void atender_master_query_control(int socket)
                 //id incremental
                 // TODO falta inicializar el id de la query
                 log_info(master_logger, "Handshake recibido de Query Control con socket %d", socket);
+                log_info(master_logger, "Archvio Config: %s", archivo_config);
+                log_info(master_logger, "Archivo Query: %s",archivo_query);
+                log_info(master_logger, "Prioridad: %d", prioridad);
                 free(un_buffer);
                 break;
             };

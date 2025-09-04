@@ -12,24 +12,51 @@
 #include <unistd.h>
 #include <string.h>
 
+typedef enum
+{
+	HANDSHAKE,
+	
+}op_code;
+
 typedef struct
 {
 	int size;
 	void* stream;
 } t_buffer;
 
+typedef struct
+{
+	op_code codigo_operacion;
+	t_buffer* buffer;
+} t_paquete;
+
+
 int iniciar_servidor(t_log *logger, const char *name, char *puerto);
 int esperar_cliente(t_log* logger, const char* name, int socket_servidor);
 int crear_conexion(t_log* logger, const char* server_name, char* ip, char* puerto);
 t_buffer* recv_buffer(int socket_cliente);
 
+//BUFFER//
+
+t_buffer* crear_buffer();
+void add_to_buffer(t_buffer* unBuffer, void* new_stream, int new_size);
+void add_int_to_buffer(t_buffer* unBuffer, int int_value);
+void add_string_to_buffer(t_buffer* unBuffer, char* string_value);
+void add_uint32_to_buffer(t_buffer* unBuffer, uint32_t uint32_value);
+
+void* extraer_de_buffer(t_buffer* unBuffer);
+int extraer_int_de_buffer(t_buffer* unBuffer);
+char* extraer_string_de_buffer(t_buffer* unBuffer);
+uint32_t extraer_uint32_de_buffer(t_buffer* unBuffer);
+
+//PAQUETE//
+
+t_paquete* crear_paquete(op_code code, t_buffer* unBuffer);
+void* serializar_paquete(t_paquete* paquete, int bytes);
+void enviar_paquete(t_paquete* paquete, int socket_cliente);
+
 
 //===================PROTOCOLOS======================//
-typedef enum
-{
-	HANDSHAKE,
-	
-}op_code;
 
 
 
