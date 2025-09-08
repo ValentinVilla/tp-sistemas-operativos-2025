@@ -1,4 +1,5 @@
 #include "conexiones-master.h"
+#include "planificacion.h"
 
 void esperar_conexion()
 {
@@ -88,18 +89,23 @@ void atender_conexion(int socket)
             query->prioridad = prioridad;
             query->estado = READY;
 
-            // lo agreamos a la lista de READY
-            // agregar mutex!
+            // Agregar a la lista de READY con mutex
+            pthread_mutex_lock(&mx_ready);
             list_add(lista_ready, query);
+            pthread_mutex_unlock(&mx_ready);
+            
+            // Obtener cantidad de workers para el log
+            pthread_mutex_lock(&mx_workers);
+            int cant_workers = list_size(workers_conectados);
+            pthread_mutex_unlock(&mx_workers);
 
-            /* Al momento de que se seleccione un Worker, la Query pasará del estado READY al estado EXEC,
-            y se procederá a esperar los mensajes de lectura recibidos para ser reenviados al Query
-            Control, o eventualmente el resultado final de la ejecución.*/
+            log_info(master_logger, "## Se conecta un Query Control para ejecutar la Query %s con prioridad %d - Id asignado: %d. Nivel multiprocesamiento %d", 
+                     archivo_query, prioridad, query->query_id, cant_workers);
 
-            log_info(master_logger, "Handshake recibido de Query Control con socket %d", socket);
-
-            log_info(master_logger, "Archivo Query: %s", archivo_query);
-            log_info(master_logger, "Prioridad: %d", prioridad);
+            // Intentar planificar inmediatamente
+            if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0) {
+                planificar_fifo();
+            }
             free(un_buffer);
             break;
         }
@@ -119,11 +125,21 @@ void atender_conexion(int socket)
             worker = malloc(sizeof(t_worker));
             worker->id = identificador;
             worker->ocupado = false;
-            worker->query_id = NULL;
+            worker->query_id = -1;  // -1 indica que no tiene query asignada
             worker->socket_fd = socket;
-        
+            
+            // Agregar worker a la lista
+            pthread_mutex_lock(&mx_workers);
+            list_add(workers_conectados, worker);
+            int cant_workers = list_size(workers_conectados);
+            pthread_mutex_unlock(&mx_workers);
 
-            log_info(master_logger, "Handshake recibido de Worker nro:%d con socket %d",identificador,socket);
+            log_info(master_logger, "## Se conecta el Worker %d - Cantidad total de Workers: %d", identificador, cant_workers);
+
+            // Intentar planificar queries pendientes cuando se conecta un nuevo worker
+            if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0) {
+                planificar_fifo();
+            }
 
             log_info(master_logger, "Archivo Worker: %s", archivo_worker);
             log_info(master_logger, "Identificador: %d", identificador);

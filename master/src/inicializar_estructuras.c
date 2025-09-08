@@ -4,7 +4,7 @@ void iniciar_master(char *ruta_config){
     master_logger = log_create("master.log","Master", 1, LOG_LEVEL_INFO);
     iniciar_config(ruta_config);
     inicializar_listas();
-    void inicializar_mutex();
+    inicializar_mutex();
 }
 
 void iniciar_config(char* ruta){

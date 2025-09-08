@@ -49,6 +49,7 @@ bool _worker_ejecutando_query(void *elem)
     return (w->query_id == query_id_to_remove1);
 }
 
+
 void manejar_desconexion_qc(query_t *query, int qc_socket)
 {
     if (query == NULL)
@@ -73,10 +74,10 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
         pthread_mutex_unlock(&mx_workers);
 
         log_info(master_logger,
-                 "## Se desconecta un Query Control (socket %d). "
+                 "## Se desconecta un Query Control. "
                  "Se finaliza la Query %d con prioridad %d. "
-                 "Nivel multiprogramación %d",
-                 qc_socket, query->query_id, query->prioridad, cant_workers);
+                 "Nivel multiprocesamiento %d",
+                 query->query_id, query->prioridad, cant_workers);
 
         /* int size = list_size(lista_exit);
          for (int i = 0; i < size; i++)
@@ -89,6 +90,7 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
     {
         // Buscamos el Worker
         pthread_mutex_lock(&mx_workers);
+        query_id_to_remove1 = query->query_id;
         t_worker *w = list_find(workers_conectados, _worker_ejecutando_query);
         pthread_mutex_unlock(&mx_workers);
 
@@ -100,7 +102,10 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
             enviar_paquete(un_paquete, w->socket_fd);
             free(un_buffer);
             free(un_paquete);
-            // atender_worker en caso de esperar una respuesta
+            
+            // Liberar worker
+            w->ocupado = false;
+            w->query_id = -1;
 
             // Sacar de EXEC
             pthread_mutex_lock(&mx_exec);
@@ -121,10 +126,10 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
             pthread_mutex_unlock(&mx_workers);
 
             log_info(master_logger,
-                     "## Se desconecta un Query Control (socket %d). "
+                     "## Se desconecta un Query Control. "
                      "Se finaliza la Query %d con prioridad %d. "
-                     "Nivel multiprogramación %d",
-                     qc_socket, query->query_id, query->prioridad, cant_workers);
+                     "Nivel multiprocesamiento %d",
+                     query->query_id, query->prioridad, cant_workers);
         }
         else
         {
