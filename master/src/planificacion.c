@@ -103,18 +103,32 @@ t_worker* buscar_worker_menor_prioridad() {
     pthread_mutex_lock(&mx_workers);
     pthread_mutex_lock(&mx_exec);
     
+    log_info(master_logger, "DEBUG: Buscando worker con menor prioridad. Workers: %d, Queries EXEC: %d", 
+             list_size(workers_conectados), list_size(lista_exec));
+    
     t_worker* worker_menor_prioridad = NULL;
     query_t* query_menor_prioridad = NULL;
     
     for (int i = 0; i < list_size(workers_conectados); i++) {
         t_worker* worker = list_get(workers_conectados, i);
         
+        log_info(master_logger, "DEBUG: Worker %d - ocupado: %s, query_id: %d", 
+                 worker->id, worker->ocupado ? "SI" : "NO", worker->query_id);
+        
         if (worker->ocupado) {
             // Buscar la query que está ejecutando
             for (int j = 0; j < list_size(lista_exec); j++) {
                 query_t* query = list_get(lista_exec, j);
+                log_info(master_logger, "DEBUG: Query %d - worker_id: %d, prioridad: %d", 
+                         query->query_id, query->worker_id, query->prioridad);
+                         
                 if (query->worker_id == worker->id) {
+                    log_info(master_logger, "DEBUG: Match! Worker %d ejecuta Query %d (prio %d)", 
+                             worker->id, query->query_id, query->prioridad);
+                             
                     if (query_menor_prioridad == NULL || query->prioridad > query_menor_prioridad->prioridad) {
+                        log_info(master_logger, "DEBUG: Nueva peor prioridad: Query %d (prio %d)", 
+                                 query->query_id, query->prioridad);
                         query_menor_prioridad = query;
                         worker_menor_prioridad = worker;
                     }
@@ -122,6 +136,13 @@ t_worker* buscar_worker_menor_prioridad() {
                 }
             }
         }
+    }
+    
+    if (worker_menor_prioridad != NULL) {
+        log_info(master_logger, "DEBUG: Worker con menor prioridad: %d (Query %d, prio %d)", 
+                 worker_menor_prioridad->id, query_menor_prioridad->query_id, query_menor_prioridad->prioridad);
+    } else {
+        log_info(master_logger, "DEBUG: No se encontró worker con menor prioridad");
     }
     
     pthread_mutex_unlock(&mx_exec);
