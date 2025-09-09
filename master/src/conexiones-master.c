@@ -200,6 +200,78 @@ void atender_conexion(int socket)
             free(un_buffer);
             break;
         }
+        case QUERY_TERMINADA:
+        {
+            un_buffer = recv_buffer(socket);
+            
+            if (!un_buffer) {
+                log_error(master_logger, "Error al recibir buffer QUERY_TERMINADA del Worker");
+                break;
+            }
+            
+            // Extraer datos de la query terminada
+            uint32_t query_id = extraer_uint32_de_buffer(un_buffer);
+            char* resultado = extraer_string_de_buffer(un_buffer);
+            
+            // Buscar la query en EXEC
+            pthread_mutex_lock(&mx_exec);
+            query_t* query = NULL;
+            
+            for (int i = 0; i < list_size(lista_exec); i++) {
+                query_t* q = list_get(lista_exec, i);
+                if (q->query_id == query_id) {
+                    query = q;
+                    break;
+                }
+            }
+            
+            if (query != NULL) {
+                // Sacar query de EXEC
+                query_id_to_remove = query_id;
+                list_remove_by_condition(lista_exec, _misma_query);
+                pthread_mutex_unlock(&mx_exec);
+                
+                // Notificar al Query Control
+                t_buffer* buffer_resultado = crear_buffer();
+                add_uint32_to_buffer(buffer_resultado, query_id);
+                add_string_to_buffer(buffer_resultado, resultado);
+                
+                t_paquete* paquete_resultado = crear_paquete(QUERY_TERMINADA, buffer_resultado);
+                enviar_paquete(paquete_resultado, query->qc_socket);
+                
+                // Liberar worker
+                if (worker != NULL) {
+                    worker->ocupado = false;
+                    worker->query_id = -1;
+                    
+                    log_info(master_logger, "## Se terminó la Query %d en el Worker %d", 
+                             query_id, worker->id);
+                }
+                
+                // Mover query a EXIT
+                query->estado = EXIT;
+                pthread_mutex_lock(&mx_exit);
+                list_add(lista_exit, query);
+                pthread_mutex_unlock(&mx_exit);
+                
+                // Intentar planificar nuevas queries
+                if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0) {
+                    planificar_fifo();
+                } else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0) {
+                    planificar_prioridades();
+                }
+                
+                free(buffer_resultado);
+                free(paquete_resultado);
+            } else {
+                pthread_mutex_unlock(&mx_exec);
+                log_error(master_logger, "No se pudo encontrar la query %d para finalizar", query_id);
+            }
+            
+            free(resultado);
+            free(un_buffer);
+            break;
+        }
         default:
             log_warning(master_logger, "Mensaje desconocido de conexion. Socket: %d", socket);
             break;
