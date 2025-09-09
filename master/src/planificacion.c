@@ -23,6 +23,9 @@ void asignar_query_a_worker(query_t* query, t_worker* worker) {
     worker->ocupado = true;
     worker->query_id = query->query_id;
     
+    // Asignar worker_id a la query
+    query->worker_id = worker->id;
+    
     // Cambiar estado de query a EXEC
     query->estado = EXEC;
     
