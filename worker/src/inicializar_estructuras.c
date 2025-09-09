@@ -1,0 +1,26 @@
+#include "inicializar_estructuras.h"
+
+void iniciar_worker(char* ruta_config) {
+    worker_logger = log_create("worker.log", "Worker", 1, LOG_LEVEL_INFO);
+    iniciar_config(ruta_config);
+    inicializar_mutex();
+}
+
+void iniciar_config(char* ruta) {
+    worker_config = config_create(ruta);
+    
+    if (worker_config == NULL) {
+        log_error(worker_logger, "No se pudo cargar la configuración.");
+        exit(EXIT_FAILURE);
+    }
+    
+    IP_MASTER = config_get_string_value(worker_config, "IP_MASTER");
+    PUERTO_MASTER = config_get_string_value(worker_config, "PUERTO_MASTER");
+    LOG_LEVEL = config_get_string_value(worker_config, "LOG_LEVEL");
+    
+    log_info(worker_logger, "Configuración cargada exitosamente");
+}
+
+void inicializar_mutex() {
+    pthread_mutex_init(&mx_ejecucion, NULL);
+}
