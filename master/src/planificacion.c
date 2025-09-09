@@ -103,32 +103,19 @@ t_worker* buscar_worker_menor_prioridad() {
     pthread_mutex_lock(&mx_workers);
     pthread_mutex_lock(&mx_exec);
     
-    log_info(master_logger, "DEBUG: Buscando worker con menor prioridad. Workers: %d, Queries EXEC: %d", 
-             list_size(workers_conectados), list_size(lista_exec));
-    
     t_worker* worker_menor_prioridad = NULL;
     query_t* query_menor_prioridad = NULL;
     
     for (int i = 0; i < list_size(workers_conectados); i++) {
         t_worker* worker = list_get(workers_conectados, i);
         
-        log_info(master_logger, "DEBUG: Worker %d - ocupado: %s, query_id: %d", 
-                 worker->id, worker->ocupado ? "SI" : "NO", worker->query_id);
-        
         if (worker->ocupado) {
             // Buscar la query que está ejecutando
             for (int j = 0; j < list_size(lista_exec); j++) {
                 query_t* query = list_get(lista_exec, j);
-                log_info(master_logger, "DEBUG: Query %d - worker_id: %d, prioridad: %d", 
-                         query->query_id, query->worker_id, query->prioridad);
                          
                 if (query->worker_id == worker->id) {
-                    log_info(master_logger, "DEBUG: Match! Worker %d ejecuta Query %d (prio %d)", 
-                             worker->id, query->query_id, query->prioridad);
-                             
                     if (query_menor_prioridad == NULL || query->prioridad > query_menor_prioridad->prioridad) {
-                        log_info(master_logger, "DEBUG: Nueva peor prioridad: Query %d (prio %d)", 
-                                 query->query_id, query->prioridad);
                         query_menor_prioridad = query;
                         worker_menor_prioridad = worker;
                     }
@@ -136,13 +123,6 @@ t_worker* buscar_worker_menor_prioridad() {
                 }
             }
         }
-    }
-    
-    if (worker_menor_prioridad != NULL) {
-        log_info(master_logger, "DEBUG: Worker con menor prioridad: %d (Query %d, prio %d)", 
-                 worker_menor_prioridad->id, query_menor_prioridad->query_id, query_menor_prioridad->prioridad);
-    } else {
-        log_info(master_logger, "DEBUG: No se encontró worker con menor prioridad");
     }
     
     pthread_mutex_unlock(&mx_exec);
@@ -226,22 +206,14 @@ void desalojar_query(t_worker* worker, query_t* nueva_query) {
 
 // Planificador de prioridades
 void planificar_prioridades() {
-    log_info(master_logger, "DEBUG: ==> Iniciando planificar_prioridades()");
-    
     while (true) {
         query_t* query_a_ejecutar = buscar_query_mayor_prioridad();
         
         if (query_a_ejecutar == NULL) {
-            log_info(master_logger, "DEBUG: No hay queries en READY, terminando planificación");
             break; // No hay queries pendientes
         }
         
-        log_info(master_logger, "DEBUG: Query candidata: %d (prio %d)", 
-                 query_a_ejecutar->query_id, query_a_ejecutar->prioridad);
-        
         t_worker* worker_libre = buscar_worker_libre();
-        log_info(master_logger, "DEBUG: Worker libre encontrado: %s", 
-                 worker_libre ? "SI" : "NO");
         
         if (worker_libre != NULL) {
             // Hay worker libre, asignar directamente
@@ -249,13 +221,9 @@ void planificar_prioridades() {
             asignar_query_a_worker(query_a_ejecutar, worker_libre);
         } else {
             // No hay workers libres, verificar si puede desalojar
-            log_info(master_logger, "DEBUG: No hay workers libres, buscando worker para desalojar");
             t_worker* worker_menor_prioridad = buscar_worker_menor_prioridad();
             
             if (worker_menor_prioridad != NULL) {
-                log_info(master_logger, "DEBUG: Encontrado worker %d para posible desalojo", 
-                         worker_menor_prioridad->id);
-                         
                 // Buscar la query que está ejecutando ese worker
                 pthread_mutex_lock(&mx_exec);
                 query_t* query_ejecutando = NULL;
@@ -269,29 +237,12 @@ void planificar_prioridades() {
                 }
                 pthread_mutex_unlock(&mx_exec);
                 
-                if (query_ejecutando != NULL) {
-                    log_info(master_logger, "DEBUG: Query ejecutándose: %d (prio %d)", 
-                             query_ejecutando->query_id, query_ejecutando->prioridad);
-                    
-                    bool desalojar = debe_desalojar(query_a_ejecutar, query_ejecutando);
-                    log_info(master_logger, "DEBUG: ¿Debe desalojar? %s (%d < %d)", 
-                             desalojar ? "SI" : "NO", 
-                             query_a_ejecutar->prioridad, query_ejecutando->prioridad);
-                    
-                    if (desalojar) {
-                        log_info(master_logger, "DEBUG: Ejecutando desalojo...");
-                        desalojar_query(worker_menor_prioridad, query_a_ejecutar);
-                    } else {
-                        log_info(master_logger, "DEBUG: No se puede desalojar, terminando planificación");
-                        break; // No se puede desalojar, terminar planificación
-                    }
+                if (query_ejecutando != NULL && debe_desalojar(query_a_ejecutar, query_ejecutando)) {
+                    desalojar_query(worker_menor_prioridad, query_a_ejecutar);
                 } else {
-                    log_info(master_logger, "DEBUG: No se encontró query ejecutándose en worker %d", 
-                             worker_menor_prioridad->id);
-                    break;
+                    break; // No se puede desalojar, terminar planificación
                 }
             } else {
-                log_info(master_logger, "DEBUG: No hay workers disponibles para desalojar");
                 break; // No hay workers disponibles
             }
         }
@@ -335,12 +286,7 @@ void aplicar_aging() {
     pthread_mutex_unlock(&mx_ready);
     
     // Después del aging, intentar planificar si hay algoritmo de prioridades
-    log_info(master_logger, "DEBUG: Algoritmo actual: '%s'", ALGORITMO_PLANIFICACION);
     if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0) {
-        log_info(master_logger, "DEBUG: Llamando a planificar_prioridades() desde aging");
         planificar_prioridades();
-        log_info(master_logger, "DEBUG: planificar_prioridades() terminó");
-    } else {
-        log_info(master_logger, "DEBUG: No es algoritmo PRIORIDADES, no se planifica");
     }
 }
