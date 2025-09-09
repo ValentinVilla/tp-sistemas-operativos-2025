@@ -379,11 +379,21 @@ void manejar_desconexion_worker(t_worker* worker, int worker_socket) {
         pthread_mutex_unlock(&mx_exec);
         
         if (query != NULL) {
+            // Notificar al Query Control sobre la finalización por error
+            t_buffer* buffer_aviso = crear_buffer();
+            add_uint32_to_buffer(buffer_aviso, query->query_id);
+            
+            t_paquete* paquete_aviso = crear_paquete(AVISO_FINALIZACION, buffer_aviso);
+            enviar_paquete(paquete_aviso, query->qc_socket);
+            
             // Mover query a EXIT con error
             query->estado = EXIT;
             pthread_mutex_lock(&mx_exit);
             list_add(lista_exit, query);
             pthread_mutex_unlock(&mx_exit);
+            
+            free(buffer_aviso);
+            free(paquete_aviso);
         }
     }
     
