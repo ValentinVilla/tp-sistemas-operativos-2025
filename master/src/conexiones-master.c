@@ -152,6 +152,54 @@ void atender_conexion(int socket)
             free(un_buffer);
             break;
         }
+        case MENSAJE_LECTURA:
+        {
+            un_buffer = recv_buffer(socket);
+            
+            if (!un_buffer) {
+                log_error(master_logger, "Error al recibir buffer MENSAJE_LECTURA del Worker");
+                break;
+            }
+            
+            // Extraer datos del mensaje de lectura
+            uint32_t query_id = extraer_uint32_de_buffer(un_buffer);
+            char* mensaje_lectura = extraer_string_de_buffer(un_buffer);
+            
+            // Buscar la query en EXEC para obtener el socket del QC
+            pthread_mutex_lock(&mx_exec);
+            query_t* query = NULL;
+            
+            for (int i = 0; i < list_size(lista_exec); i++) {
+                query_t* q = list_get(lista_exec, i);
+                if (q->query_id == query_id) {
+                    query = q;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&mx_exec);
+            
+            if (query != NULL && worker != NULL) {
+                // Reenviar el mensaje de lectura al Query Control
+                t_buffer* buffer_reenvio = crear_buffer();
+                add_uint32_to_buffer(buffer_reenvio, query_id);
+                add_string_to_buffer(buffer_reenvio, mensaje_lectura);
+                
+                t_paquete* paquete_reenvio = crear_paquete(MENSAJE_LECTURA, buffer_reenvio);
+                enviar_paquete(paquete_reenvio, query->qc_socket);
+                
+                log_info(master_logger, "## Se envía un mensaje de lectura de la Query %d en el Worker %d al Query Control", 
+                         query_id, worker->id);
+                
+                free(buffer_reenvio);
+                free(paquete_reenvio);
+            } else {
+                log_error(master_logger, "No se pudo encontrar la query %d o el worker para reenviar mensaje de lectura", query_id);
+            }
+            
+            free(mensaje_lectura);
+            free(un_buffer);
+            break;
+        }
         default:
             log_warning(master_logger, "Mensaje desconocido de conexion. Socket: %d", socket);
             break;

@@ -40,7 +40,7 @@ void asignar_query_a_worker(query_t* query, t_worker* worker) {
     t_buffer* buffer = crear_buffer();
     add_int_to_buffer(buffer, query->query_id);
     add_string_to_buffer(buffer, query->path);
-    add_int_to_buffer(buffer, 0); // PC inicial = 0
+    add_int_to_buffer(buffer, query->pc); // Usar PC real (0 para nuevas, valor guardado para reanudadas)
     
     t_paquete* paquete = crear_paquete(EJECUTAR_QUERY, buffer);
     enviar_paquete(paquete, worker->socket_fd);
@@ -154,8 +154,18 @@ void desalojar_query(t_worker* worker, query_t* nueva_query) {
         t_paquete* paquete = crear_paquete(DESALOJAR_QUERY, buffer);
         enviar_paquete(paquete, worker->socket_fd);
         
-        // TODO: Esperar respuesta del worker con el PC
-        // Por ahora, asumir PC = 0 (simplificación)
+        // Esperar respuesta del worker con el PC
+        op_code respuesta;
+        if (recv(worker->socket_fd, &respuesta, sizeof(op_code), 0) > 0 && respuesta == RESPUESTA_DESALOJO) {
+            t_buffer* buffer_respuesta = recv_buffer(worker->socket_fd);
+            int pc_actual = extraer_int_de_buffer(buffer_respuesta);
+            query_desalojada->pc = pc_actual;
+            free(buffer_respuesta);
+        } else {
+            // Si no recibe respuesta, mantener PC actual
+            log_warning(master_logger, "No se recibió PC del worker %d para query %d, manteniendo PC actual", 
+                       worker->id, query_desalojada->query_id);
+        }
         
         // Sacar query de EXEC
         query_id_to_remove = query_desalojada->query_id;
