@@ -25,6 +25,10 @@ extern pthread_mutex_t mx_exec;
 extern pthread_mutex_t mx_exit;
 extern pthread_mutex_t mx_workers;
 
+//VARIABLES AUXILIARES
+extern uint32_t query_id_to_remove;
+extern uint32_t query_id_to_remove1;
+
 //GLOBALES
 extern t_log* master_logger;
 extern t_config* master_config;
@@ -72,7 +76,9 @@ extern t_list* workers_conectados;
 
 uint32_t asignar_query_id();
 void manejar_desconexion_qc(query_t* query, int qc_socket);
+void manejar_desconexion_worker(t_worker* worker, int worker_socket);
 bool _misma_query(void* elem);
+bool _mismo_worker(void* elem);
 
 
 #endif

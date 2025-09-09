@@ -34,8 +34,9 @@ uint32_t asignar_query_id()
     return id;
 }
 
-static uint32_t query_id_to_remove;
-static uint32_t query_id_to_remove1;
+uint32_t query_id_to_remove;
+uint32_t query_id_to_remove1;
+static int worker_id_to_remove;
 
 bool _misma_query(void *elem)
 {
@@ -47,6 +48,12 @@ bool _worker_ejecutando_query(void *elem)
 {
     t_worker *w = (t_worker *)elem;
     return (w->query_id == query_id_to_remove1);
+}
+
+bool _mismo_worker(void *elem)
+{
+    t_worker *w = (t_worker *)elem;
+    return w->id == worker_id_to_remove;
 }
 
 
@@ -136,4 +143,41 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
             log_error(master_logger, "No se encontro un worker asociado a la query de ID: %d", query->query_id);
         }
     }
+}
+
+void manejar_desconexion_worker(t_worker* worker, int worker_socket) {
+    if (worker == NULL) return;
+    
+    // Si el worker tenía una query ejecutándose
+    if (worker->ocupado && worker->query_id != -1) {
+        // Buscar la query en la lista EXEC
+        pthread_mutex_lock(&mx_exec);
+        query_id_to_remove = worker->query_id;
+        query_t* query = list_find(lista_exec, _misma_query);
+        if (query != NULL) {
+            list_remove_by_condition(lista_exec, _misma_query);
+        }
+        pthread_mutex_unlock(&mx_exec);
+        
+        if (query != NULL) {
+            // Mover query a EXIT con error
+            query->estado = EXIT;
+            pthread_mutex_lock(&mx_exit);
+            list_add(lista_exit, query);
+            pthread_mutex_unlock(&mx_exit);
+        }
+    }
+    
+    // Remover worker de la lista
+    pthread_mutex_lock(&mx_workers);
+    worker_id_to_remove = worker->id;
+    list_remove_by_condition(workers_conectados, _mismo_worker);
+    int cant_workers = list_size(workers_conectados);
+    pthread_mutex_unlock(&mx_workers);
+    
+    log_info(master_logger, "## Se desconecta el Worker %d - Se finaliza la Query %d - Cantidad total de Workers: %d", 
+             worker->id, worker->query_id, cant_workers);
+    
+    // Liberar memoria del worker
+    free(worker);
 }

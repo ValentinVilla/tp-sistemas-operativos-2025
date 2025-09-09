@@ -54,8 +54,7 @@ void atender_conexion(int socket)
             }
             else if (worker != NULL)
             {
-                log_info(master_logger, "## Se desconecta el Worker <WORKER_ID> - Se finaliza la Query <QUERY_ID> - Cantidad total de Workers: <CANTIDAD>");
-               // manejar_desconexion_worker(worker, socket);
+                manejar_desconexion_worker(worker, socket);
             }
 
             break;
