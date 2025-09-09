@@ -15,4 +15,8 @@ t_worker* buscar_worker_menor_prioridad();
 void desalojar_query(t_worker* worker, query_t* nueva_query);
 bool debe_desalojar(query_t* nueva_query, query_t* query_ejecutando);
 
+// Funciones para aging
+void* hilo_aging(void* args);
+void aplicar_aging();
+
 #endif

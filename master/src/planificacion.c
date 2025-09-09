@@ -1,4 +1,5 @@
 #include "planificacion.h"
+#include <unistd.h>
 
 // Función para buscar un worker libre
 t_worker* buscar_worker_libre() {
@@ -231,5 +232,47 @@ void planificar_prioridades() {
                 break; // No hay workers disponibles
             }
         }
+    }
+}
+
+// Hilo de aging
+void* hilo_aging(void* args) {
+    int tiempo_aging_ms = atoi(TIEMPO_AGING);
+    
+    // Si TIEMPO_AGING es 0, no hacer aging
+    if (tiempo_aging_ms == 0) {
+        return NULL;
+    }
+    
+    while (true) {
+        usleep(tiempo_aging_ms * 1000); // convertir ms a microsegundos
+        aplicar_aging();
+    }
+    
+    return NULL;
+}
+
+// Aplicar aging a todas las queries en READY
+void aplicar_aging() {
+    pthread_mutex_lock(&mx_ready);
+    
+    for (int i = 0; i < list_size(lista_ready); i++) {
+        query_t* query = list_get(lista_ready, i);
+        
+        // Solo reducir prioridad si no es ya la máxima (0)
+        if (query->prioridad > 0) {
+            int prioridad_anterior = query->prioridad;
+            query->prioridad--;
+            
+            log_info(master_logger, "##%d Cambio de prioridad: %d - %d", 
+                     query->query_id, prioridad_anterior, query->prioridad);
+        }
+    }
+    
+    pthread_mutex_unlock(&mx_ready);
+    
+    // Después del aging, intentar planificar si hay algoritmo de prioridades
+    if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0) {
+        planificar_prioridades();
     }
 }
