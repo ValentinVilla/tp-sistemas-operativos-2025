@@ -159,7 +159,7 @@ void desalojar_query(t_worker* worker, query_t* nueva_query) {
         enviar_paquete(paquete, worker->socket_fd);
         
         // Esperar respuesta del worker con el PC
-        op_code respuesta;
+        /*op_code respuesta;
         if (recv(worker->socket_fd, &respuesta, sizeof(op_code), 0) > 0 && respuesta == RESPUESTA_DESALOJO) {
             t_buffer* buffer_respuesta = recv_buffer(worker->socket_fd);
             int pc_actual = extraer_int_de_buffer(buffer_respuesta);
@@ -169,7 +169,7 @@ void desalojar_query(t_worker* worker, query_t* nueva_query) {
             // Si no recibe respuesta, mantener PC actual
             log_warning(master_logger, "No se recibió PC del worker %d para query %d, manteniendo PC actual", 
                        worker->id, query_desalojada->query_id);
-        }
+        }*/
         
         // Sacar query de EXEC
         query_id_to_remove = query_desalojada->query_id;
