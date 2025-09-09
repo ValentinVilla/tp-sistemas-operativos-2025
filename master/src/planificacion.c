@@ -72,8 +72,164 @@ void planificar_fifo() {
     pthread_mutex_unlock(&mx_ready);
 }
 
-// Planificador de prioridades (para implementar en el futuro)
+// Buscar query con mayor prioridad (menor número = mayor prioridad)
+query_t* buscar_query_mayor_prioridad() {
+    pthread_mutex_lock(&mx_ready);
+    
+    if (list_size(lista_ready) == 0) {
+        pthread_mutex_unlock(&mx_ready);
+        return NULL;
+    }
+    
+    query_t* query_mayor_prioridad = list_get(lista_ready, 0);
+    
+    for (int i = 1; i < list_size(lista_ready); i++) {
+        query_t* query = list_get(lista_ready, i);
+        if (query->prioridad < query_mayor_prioridad->prioridad) {
+            query_mayor_prioridad = query;
+        }
+    }
+    
+    pthread_mutex_unlock(&mx_ready);
+    return query_mayor_prioridad;
+}
+
+// Buscar worker ejecutando query de menor prioridad
+t_worker* buscar_worker_menor_prioridad() {
+    pthread_mutex_lock(&mx_workers);
+    pthread_mutex_lock(&mx_exec);
+    
+    t_worker* worker_menor_prioridad = NULL;
+    query_t* query_menor_prioridad = NULL;
+    
+    for (int i = 0; i < list_size(workers_conectados); i++) {
+        t_worker* worker = list_get(workers_conectados, i);
+        
+        if (worker->ocupado) {
+            // Buscar la query que está ejecutando
+            for (int j = 0; j < list_size(lista_exec); j++) {
+                query_t* query = list_get(lista_exec, j);
+                if (query->worker_id == worker->id) {
+                    if (query_menor_prioridad == NULL || query->prioridad > query_menor_prioridad->prioridad) {
+                        query_menor_prioridad = query;
+                        worker_menor_prioridad = worker;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    
+    pthread_mutex_unlock(&mx_exec);
+    pthread_mutex_unlock(&mx_workers);
+    
+    return worker_menor_prioridad;
+}
+
+// Verificar si debe desalojar
+bool debe_desalojar(query_t* nueva_query, query_t* query_ejecutando) {
+    return nueva_query->prioridad < query_ejecutando->prioridad; // menor número = mayor prioridad
+}
+
+// Desalojar una query de un worker
+void desalojar_query(t_worker* worker, query_t* nueva_query) {
+    // Buscar la query que está ejecutando el worker
+    pthread_mutex_lock(&mx_exec);
+    query_t* query_desalojada = NULL;
+    
+    for (int i = 0; i < list_size(lista_exec); i++) {
+        query_t* query = list_get(lista_exec, i);
+        if (query->worker_id == worker->id) {
+            query_desalojada = query;
+            break;
+        }
+    }
+    
+    if (query_desalojada != NULL) {
+        // Solicitar PC al worker antes de desalojar
+        t_buffer* buffer = crear_buffer();
+        add_int_to_buffer(buffer, query_desalojada->query_id);
+        
+        t_paquete* paquete = crear_paquete(DESALOJAR_QUERY, buffer);
+        enviar_paquete(paquete, worker->socket_fd);
+        
+        // TODO: Esperar respuesta del worker con el PC
+        // Por ahora, asumir PC = 0 (simplificación)
+        
+        // Sacar query de EXEC
+        query_id_to_remove = query_desalojada->query_id;
+        list_remove_by_condition(lista_exec, _misma_query);
+        
+        // Volver a READY con PC guardado
+        query_desalojada->estado = READY;
+        query_desalojada->worker_id = -1;
+        
+        pthread_mutex_unlock(&mx_exec);
+        
+        pthread_mutex_lock(&mx_ready);
+        list_add(lista_ready, query_desalojada);
+        pthread_mutex_unlock(&mx_ready);
+        
+        // Liberar worker
+        worker->ocupado = false;
+        worker->query_id = -1;
+        
+        // Asignar nueva query
+        nueva_query->worker_id = worker->id;
+        asignar_query_a_worker(nueva_query, worker);
+        
+        log_info(master_logger, "## Se desaloja la Query %d (%d) y comienza a ejecutar la Query %d (%d) en el Worker %d",
+                 query_desalojada->query_id, query_desalojada->prioridad,
+                 nueva_query->query_id, nueva_query->prioridad, worker->id);
+        
+        free(buffer);
+        free(paquete);
+    } else {
+        pthread_mutex_unlock(&mx_exec);
+    }
+}
+
+// Planificador de prioridades
 void planificar_prioridades() {
-    // TODO: Implementar algoritmo de prioridades con desalojo
-    log_warning(master_logger, "Algoritmo de prioridades no implementado aún");
+    while (true) {
+        query_t* query_a_ejecutar = buscar_query_mayor_prioridad();
+        
+        if (query_a_ejecutar == NULL) {
+            break; // No hay queries pendientes
+        }
+        
+        t_worker* worker_libre = buscar_worker_libre();
+        
+        if (worker_libre != NULL) {
+            // Hay worker libre, asignar directamente
+            query_a_ejecutar->worker_id = worker_libre->id;
+            asignar_query_a_worker(query_a_ejecutar, worker_libre);
+        } else {
+            // No hay workers libres, verificar si puede desalojar
+            t_worker* worker_menor_prioridad = buscar_worker_menor_prioridad();
+            
+            if (worker_menor_prioridad != NULL) {
+                // Buscar la query que está ejecutando ese worker
+                pthread_mutex_lock(&mx_exec);
+                query_t* query_ejecutando = NULL;
+                
+                for (int i = 0; i < list_size(lista_exec); i++) {
+                    query_t* query = list_get(lista_exec, i);
+                    if (query->worker_id == worker_menor_prioridad->id) {
+                        query_ejecutando = query;
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(&mx_exec);
+                
+                if (query_ejecutando != NULL && debe_desalojar(query_a_ejecutar, query_ejecutando)) {
+                    desalojar_query(worker_menor_prioridad, query_a_ejecutar);
+                } else {
+                    break; // No se puede desalojar, terminar planificación
+                }
+            } else {
+                break; // No hay workers disponibles
+            }
+        }
+    }
 }

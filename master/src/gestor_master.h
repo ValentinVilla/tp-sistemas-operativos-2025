@@ -58,12 +58,12 @@ typedef struct {
 
 typedef struct{
     uint32_t query_id;      //lo asigna el master y es autoincremental
-    //int qc_id;         //qc que disparó la query
+    int qc_socket;     //socket del QC que disparó la query
     int prioridad;     // 0 es la mas alta
     estado_t estado;        //NEW ->READY -> EXEC -> EXIT
     char *path;        //path del archivo .query
-    //int pc;            //proxima linea del .query
-    //int worker_id;     //worker que está ejecutando la query (-1 si no está asignada)
+    int pc;            //proxima linea del .query (para desalojos)
+    int worker_id;     //worker que está ejecutando la query (-1 si no está asignada)
 }query_t;              //sería como el PCB
 
 //listas
@@ -79,6 +79,10 @@ uint32_t asignar_query_id();
 bool _misma_query(void* elem);
 bool _mismo_worker(void* elem);
 bool _worker_ejecutando_query(void* elem);
+
+// Funciones de desconexión (implementadas en conexiones-master.c)
+void manejar_desconexion_qc(query_t* query, int qc_socket);
+void manejar_desconexion_worker(t_worker* worker, int worker_socket);
 
 
 #endif

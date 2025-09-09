@@ -87,6 +87,9 @@ void atender_conexion(int socket)
             query->path = archivo_query;
             query->prioridad = prioridad;
             query->estado = READY;
+            query->pc = 0;  // PC inicial
+            query->worker_id = -1;  // Sin worker asignado
+            query->qc_socket = socket;
 
             // Agregar a la lista de READY con mutex
             pthread_mutex_lock(&mx_ready);
@@ -101,9 +104,11 @@ void atender_conexion(int socket)
             log_info(master_logger, "## Se conecta un Query Control para ejecutar la Query %s con prioridad %d - Id asignado: %d. Nivel multiprocesamiento %d", 
                      archivo_query, prioridad, query->query_id, cant_workers);
 
-            // Intentar planificar inmediatamente
+            // Intentar planificar inmediatamente según algoritmo
             if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0) {
                 planificar_fifo();
+            } else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0) {
+                planificar_prioridades();
             }
             free(un_buffer);
             break;
@@ -138,6 +143,8 @@ void atender_conexion(int socket)
             // Intentar planificar queries pendientes cuando se conecta un nuevo worker
             if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0) {
                 planificar_fifo();
+            } else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0) {
+                planificar_prioridades();
             }
 
             log_info(master_logger, "Archivo Worker: %s", archivo_worker);
