@@ -1,8 +1,8 @@
 #include "inicializar_estructuras.h"
 
-void iniciar_worker(char* ruta_config) {
+void iniciar_worker() {
     worker_logger = log_create("worker.log", "Worker", 1, LOG_LEVEL_INFO);
-    iniciar_config(ruta_config);
+    iniciar_config("worker.config");
     inicializar_mutex();
 }
 

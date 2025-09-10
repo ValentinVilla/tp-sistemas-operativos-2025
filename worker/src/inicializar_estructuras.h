@@ -3,7 +3,7 @@
 
 #include "gestor_worker.h"
 
-void iniciar_worker(char* ruta_config);
+void iniciar_worker();
 void iniciar_config(char* ruta);
 void inicializar_mutex();
 
