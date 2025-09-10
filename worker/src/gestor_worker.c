@@ -82,11 +82,6 @@ void procesar_mensajes_master() {
                 pthread_t hilo_ejecucion;
                 
                 // Crear estructura para pasar datos al hilo
-                typedef struct {
-                    uint32_t query_id;
-                    char* path_query;
-                    int pc_inicial;
-                } datos_query_t;
                 
                 datos_query_t* datos = malloc(sizeof(datos_query_t));
                 datos->query_id = query_id;
@@ -116,7 +111,7 @@ void procesar_mensajes_master() {
                 if (ejecutando_query && query_actual_id == query_id) {
                     log_info(worker_logger, "## Query %d: Desalojada por pedido del Master", query_id);
                     
-                    // Responder con PC actual
+                    // Respondemoss con PC actual
                     t_buffer* buffer_respuesta = crear_buffer();
                     add_int_to_buffer(buffer_respuesta, pc_actual);
                     
@@ -164,12 +159,6 @@ void procesar_mensajes_master() {
 // ===== FUNCIONES DE EJECUCION DE QUERIES =====
 
 void ejecutar_query(void* arg) {
-    typedef struct {
-        uint32_t query_id;
-        char* path_query;
-        int pc_inicial;
-    } datos_query_t;
-    
     datos_query_t* datos = (datos_query_t*)arg;
     uint32_t query_id = datos->query_id;
     char* path_query = datos->path_query;
@@ -183,7 +172,7 @@ void ejecutar_query(void* arg) {
     
     // Cargar archivo .query
     int total_lineas;
-    char** lineas = cargar_archivo_query(PATH_QUERIES, path_query, &total_lineas);
+    char** lineas = cargar_archivo_query(PATH_QUERIES, path_query, &total_lineas); // char** es como un vector
     
     if (lineas == NULL) {
         log_error(worker_logger, "Query %d: Error al cargar archivo %s", query_id, path_query);

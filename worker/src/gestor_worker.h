@@ -31,7 +31,12 @@ extern uint32_t query_actual_id;
 extern int pc_actual;
 extern pthread_mutex_t mx_ejecucion;
 
-// Las estructuras están en parser_query.h
+// ESTRUCTURAS
+typedef struct {
+    uint32_t query_id;
+    char* path_query;
+    int pc_inicial;
+} datos_query_t;
 
 // FUNCIONES
 void procesar_argumentos(int argc, char* argv[]);
