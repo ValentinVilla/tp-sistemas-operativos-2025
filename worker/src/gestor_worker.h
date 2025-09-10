@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <string.h>
 #include <utils/utils.h>
 
 // GLOBALES
@@ -32,6 +33,6 @@ extern pthread_mutex_t mx_ejecucion;
 void procesar_argumentos(int argc, char* argv[]);
 void conectar_al_master();
 void procesar_mensajes_master();
-void simular_ejecucion_query(uint32_t query_id, char* path_query, int pc_inicial);
+void simular_ejecucion_query(void* arg);
 
 #endif
