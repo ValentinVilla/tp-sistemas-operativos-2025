@@ -9,6 +9,7 @@ int socket_master;
 char* IP_MASTER;
 char* PUERTO_MASTER;
 char* LOG_LEVEL;
+char* PATH_QUERIES;
 
 // PARAMETROS DE EJECUCION
 char* archivo_config;
@@ -92,7 +93,7 @@ void procesar_mensajes_master() {
                 datos->path_query = strdup(path_query);
                 datos->pc_inicial = pc_inicial;
                 
-                pthread_create(&hilo_ejecucion, NULL, (void*)simular_ejecucion_query, datos);
+                pthread_create(&hilo_ejecucion, NULL, (void*)ejecutar_query, datos);
                 pthread_detach(hilo_ejecucion);
                 
                 free(path_query);
@@ -160,7 +161,9 @@ void procesar_mensajes_master() {
     }
 }
 
-void simular_ejecucion_query(void* arg) {
+// ===== FUNCIONES DE EJECUCION DE QUERIES =====
+
+void ejecutar_query(void* arg) {
     typedef struct {
         uint32_t query_id;
         char* path_query;
@@ -178,55 +181,60 @@ void simular_ejecucion_query(void* arg) {
     pc_actual = pc_inicial;
     pthread_mutex_unlock(&mx_ejecucion);
     
-    log_info(worker_logger, "Query %d: Iniciando simulación desde PC %d", query_id, pc_inicial);
+    // Cargar archivo .query
+    int total_lineas;
+    char** lineas = cargar_archivo_query(path_query, &total_lineas);
     
-    // Simular 10 instrucciones como máximo
-    int max_instrucciones = 10;
+    if (lineas == NULL) {
+        log_error(worker_logger, "Query %d: Error al cargar archivo %s", query_id, path_query);
+        goto cleanup;
+    }
     
-    for (int i = pc_inicial; i < max_instrucciones; i++) {
+    log_info(worker_logger, "Query %d: Iniciando ejecución desde PC %d", query_id, pc_inicial);
+    
+    // Ejecutar desde PC inicial hasta END o desalojo
+    for (int i = pc_inicial; i < total_lineas; i++) {
         pthread_mutex_lock(&mx_ejecucion);
         
         // Verificar si fue desalojada
         if (!ejecutando_query) {
             pthread_mutex_unlock(&mx_ejecucion);
             log_info(worker_logger, "Query %d: Ejecución interrumpida en PC %d", query_id, i);
-            goto cleanup;
+            goto cleanup_lineas;
         }
         
         pc_actual = i;
         pthread_mutex_unlock(&mx_ejecucion);
         
-        // Simular instrucción
-        char instruccion_fake[100];
-        sprintf(instruccion_fake, "SIMULACION_INSTRUCCION_%d", i);
-        
+        // FETCH de la instrucción
         log_info(worker_logger, "## Query %d: FETCH - Program Counter: %d - %s", 
-                 query_id, i, instruccion_fake);
+                 query_id, i, lineas[i]);
+        
+        // Parsear y ejecutar instrucción
+        instruccion_t inst = parsear_instruccion(lineas[i]);
+        
+        if (inst.tipo == INST_UNKNOWN) {
+            log_error(worker_logger, "Query %d: Instrucción desconocida en PC %d: %s", 
+                     query_id, i, lineas[i]);
+            continue;
+        }
+        
+        // Ejecutar instrucción
+        ejecutar_instruccion(&inst, query_id);
+        
+        log_info(worker_logger, "## Query %d: - Instrucción realizada: %s", 
+                 query_id, lineas[i]);
+        
+        // Si es END, terminar ejecución
+        if (inst.tipo == INST_END) {
+            liberar_instruccion(&inst);
+            break;
+        }
+        
+        liberar_instruccion(&inst);
         
         // Simular retardo de ejecución (1 segundo por instrucción)
         sleep(1);
-        
-        log_info(worker_logger, "## Query %d: - Instrucción realizada: %s", 
-                 query_id, instruccion_fake);
-        
-        // Cada 3 instrucciones, enviar un mensaje de lectura fake
-        if (i % 3 == 0) {
-            char mensaje_lectura[200];
-            sprintf(mensaje_lectura, "Archivo File%d:Tag%d, contenido: DATOS_SIMULADOS_%d", 
-                    i, i, i);
-            
-            t_buffer* buffer_lectura = crear_buffer();
-            add_uint32_to_buffer(buffer_lectura, query_id);
-            add_string_to_buffer(buffer_lectura, mensaje_lectura);
-            
-            t_paquete* paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
-            enviar_paquete(paquete_lectura, socket_master);
-            
-            log_info(worker_logger, "Query %d: Envío mensaje de lectura al Master", query_id);
-            
-            free(buffer_lectura);
-            free(paquete_lectura);
-        }
     }
     
     // Si llegamos aquí, la query terminó exitosamente
@@ -237,7 +245,7 @@ void simular_ejecucion_query(void* arg) {
         // Enviar finalización al Master
         char resultado[100];
         sprintf(resultado, "Query %d ejecutada exitosamente con %d instrucciones", 
-                query_id, max_instrucciones);
+                query_id, total_lineas);
         
         t_buffer* buffer_resultado = crear_buffer();
         add_uint32_to_buffer(buffer_resultado, query_id);
@@ -253,7 +261,211 @@ void simular_ejecucion_query(void* arg) {
     }
     pthread_mutex_unlock(&mx_ejecucion);
     
+cleanup_lineas:
+    // Liberar memoria de líneas
+    for (int i = 0; i < total_lineas; i++) {
+        free(lineas[i]);
+    }
+    free(lineas);
+    
 cleanup:
     free(datos->path_query);
     free(datos);
+}
+
+// ===== FUNCIONES DE PARSER =====
+
+char** cargar_archivo_query(char* path_query, int* total_lineas) {
+    // Construir path completo
+    char path_completo[512];
+    snprintf(path_completo, sizeof(path_completo), "%s/%s", PATH_QUERIES, path_query);
+    
+    FILE* archivo = fopen(path_completo, "r");
+    if (archivo == NULL) {
+        log_error(worker_logger, "Error al abrir archivo: %s", path_completo);
+        return NULL;
+    }
+    
+    // Contar líneas
+    char buffer[512];
+    int lineas = 0;
+    while (fgets(buffer, sizeof(buffer), archivo)) {
+        lineas++;
+    }
+    
+    if (lineas == 0) {
+        fclose(archivo);
+        return NULL;
+    }
+    
+    // Asignar memoria para líneas
+    char** resultado = malloc(lineas * sizeof(char*));
+    
+    // Volver al inicio del archivo
+    rewind(archivo);
+    
+    // Leer líneas
+    int i = 0;
+    while (fgets(buffer, sizeof(buffer), archivo) && i < lineas) {
+        // Remover salto de línea
+        buffer[strcspn(buffer, "\n")] = 0;
+        resultado[i] = strdup(buffer);
+        i++;
+    }
+    
+    fclose(archivo);
+    *total_lineas = lineas;
+    return resultado;
+}
+
+instruccion_t parsear_instruccion(char* linea) {
+    instruccion_t inst = {0};
+    char* copia = strdup(linea);
+    char* token = strtok(copia, " ");
+    
+    if (token == NULL) {
+        inst.tipo = INST_UNKNOWN;
+        free(copia);
+        return inst;
+    }
+    
+    // Determinar tipo de instrucción
+    if (strcmp(token, "CREATE") == 0) {
+        inst.tipo = INST_CREATE;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+    }
+    else if (strcmp(token, "TRUNCATE") == 0) {
+        inst.tipo = INST_TRUNCATE;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+        token = strtok(NULL, " ");
+        if (token) inst.tamaño = atoi(token);
+    }
+    else if (strcmp(token, "WRITE") == 0) {
+        inst.tipo = INST_WRITE;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+        token = strtok(NULL, " ");
+        if (token) inst.direccion_base = atoi(token);
+        token = strtok(NULL, " ");
+        if (token) inst.contenido = strdup(token);
+    }
+    else if (strcmp(token, "READ") == 0) {
+        inst.tipo = INST_READ;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+        token = strtok(NULL, " ");
+        if (token) inst.direccion_base = atoi(token);
+        token = strtok(NULL, " ");
+        if (token) inst.tamaño = atoi(token);
+    }
+    else if (strcmp(token, "TAG") == 0) {
+        inst.tipo = INST_TAG;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag_destino = strdup(token);
+    }
+    else if (strcmp(token, "COMMIT") == 0) {
+        inst.tipo = INST_COMMIT;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+    }
+    else if (strcmp(token, "FLUSH") == 0) {
+        inst.tipo = INST_FLUSH;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+    }
+    else if (strcmp(token, "DELETE") == 0) {
+        inst.tipo = INST_DELETE;
+        token = strtok(NULL, " ");
+        if (token) inst.file_tag = strdup(token);
+    }
+    else if (strcmp(token, "END") == 0) {
+        inst.tipo = INST_END;
+    }
+    else {
+        inst.tipo = INST_UNKNOWN;
+    }
+    
+    free(copia);
+    return inst;
+}
+
+void ejecutar_instruccion(instruccion_t* inst, uint32_t query_id) {
+    switch (inst->tipo) {
+        case INST_CREATE:
+            log_info(worker_logger, "Query %d: Ejecutando CREATE %s", query_id, inst->file_tag);
+            // TODO: Comunicación con Storage
+            break;
+            
+        case INST_TRUNCATE:
+            log_info(worker_logger, "Query %d: Ejecutando TRUNCATE %s %d", 
+                     query_id, inst->file_tag, inst->tamaño);
+            // TODO: Comunicación con Storage
+            break;
+            
+        case INST_WRITE:
+            log_info(worker_logger, "Query %d: Ejecutando WRITE %s %d %s", 
+                     query_id, inst->file_tag, inst->direccion_base, inst->contenido);
+            // TODO: Memoria Interna + Storage
+            break;
+            
+        case INST_READ:
+            log_info(worker_logger, "Query %d: Ejecutando READ %s %d %d", 
+                     query_id, inst->file_tag, inst->direccion_base, inst->tamaño);
+            
+            // Enviar mensaje de lectura al Master (simulado por ahora)
+            char mensaje_lectura[512];
+            snprintf(mensaje_lectura, sizeof(mensaje_lectura), 
+                     "Archivo %s, contenido: DATOS_LEIDOS_DESDE_%d", 
+                     inst->file_tag, inst->direccion_base);
+            
+            t_buffer* buffer_lectura = crear_buffer();
+            add_uint32_to_buffer(buffer_lectura, query_id);
+            add_string_to_buffer(buffer_lectura, mensaje_lectura);
+            
+            t_paquete* paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
+            enviar_paquete(paquete_lectura, socket_master);
+            
+            free(buffer_lectura);
+            free(paquete_lectura);
+            break;
+            
+        case INST_TAG:
+            log_info(worker_logger, "Query %d: Ejecutando TAG %s %s", 
+                     query_id, inst->file_tag, inst->file_tag_destino);
+            // TODO: Comunicación con Storage
+            break;
+            
+        case INST_COMMIT:
+            log_info(worker_logger, "Query %d: Ejecutando COMMIT %s", query_id, inst->file_tag);
+            // TODO: Comunicación con Storage
+            break;
+            
+        case INST_FLUSH:
+            log_info(worker_logger, "Query %d: Ejecutando FLUSH %s", query_id, inst->file_tag);
+            // TODO: Memoria Interna → Storage
+            break;
+            
+        case INST_DELETE:
+            log_info(worker_logger, "Query %d: Ejecutando DELETE %s", query_id, inst->file_tag);
+            // TODO: Comunicación con Storage
+            break;
+            
+        case INST_END:
+            log_info(worker_logger, "Query %d: Ejecutando END - Finalizando query", query_id);
+            break;
+            
+        default:
+            log_warning(worker_logger, "Query %d: Instrucción desconocida", query_id);
+            break;
+    }
+}
+
+void liberar_instruccion(instruccion_t* inst) {
+    if (inst->file_tag) free(inst->file_tag);
+    if (inst->file_tag_destino) free(inst->file_tag_destino);
+    if (inst->contenido) free(inst->contenido);
 }
