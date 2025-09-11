@@ -236,7 +236,7 @@ void ejecutar_query(void* arg) {
         pthread_mutex_unlock(&mx_ejecucion);
         
         // Simular retardo de ejecución (1 segundo por instrucción)
-        sleep(1);
+        // sleep(1);  // Comentado para permitir desalojo inmediato
     }
     
     // Si llegamos aquí, verificar si terminó exitosamente o fue desalojada
