@@ -182,14 +182,17 @@ void ejecutar_query(void* arg) {
     log_info(worker_logger, "Query %d: Iniciando ejecución desde PC %d", query_id, pc_inicial);
     
     // Ejecutar desde PC inicial hasta END o desalojo
-    for (int i = pc_inicial; i < total_lineas; i++) {
+    bool sigue_ejecutando = true;
+    
+    for (int i = pc_inicial; i < total_lineas && sigue_ejecutando; i++) {
         pthread_mutex_lock(&mx_ejecucion);
         
         // Verificar si fue desalojada
         if (!ejecutando_query) {
             pthread_mutex_unlock(&mx_ejecucion);
             log_info(worker_logger, "Query %d: Ejecución interrumpida en PC %d", query_id, i);
-            goto cleanup_lineas;
+            sigue_ejecutando = false;
+            break;
         }
         
         pc_actual = i;
@@ -227,7 +230,8 @@ void ejecutar_query(void* arg) {
         if (!ejecutando_query) {
             pthread_mutex_unlock(&mx_ejecucion);
             log_info(worker_logger, "Query %d: Ejecución interrumpida después de PC %d", query_id, i);
-            goto cleanup_lineas;
+            sigue_ejecutando = false;
+            break;
         }
         pthread_mutex_unlock(&mx_ejecucion);
         
@@ -235,9 +239,9 @@ void ejecutar_query(void* arg) {
         sleep(1);
     }
     
-    // Si llegamos aquí, la query terminó exitosamente
+    // Si llegamos aquí, verificar si terminó exitosamente o fue desalojada
     pthread_mutex_lock(&mx_ejecucion);
-    if (ejecutando_query) {
+    if (ejecutando_query && sigue_ejecutando) {
         ejecutando_query = false;
         
         // Enviar finalización al Master
