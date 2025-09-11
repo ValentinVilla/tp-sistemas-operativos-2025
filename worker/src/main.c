@@ -3,7 +3,7 @@
 int main(int argc, char* argv[]) {
     procesar_argumentos(argc, argv);
     
-    iniciar_worker();
+    iniciar_worker(archivo_config);
     
     conectar_al_master();
     

@@ -222,6 +222,15 @@ void ejecutar_query(void* arg) {
         
         liberar_instruccion(&inst);
         
+        // Verificar desalojo DESPUÉS de ejecutar
+        pthread_mutex_lock(&mx_ejecucion);
+        if (!ejecutando_query) {
+            pthread_mutex_unlock(&mx_ejecucion);
+            log_info(worker_logger, "Query %d: Ejecución interrumpida después de PC %d", query_id, i);
+            goto cleanup_lineas;
+        }
+        pthread_mutex_unlock(&mx_ejecucion);
+        
         // Simular retardo de ejecución (1 segundo por instrucción)
         sleep(1);
     }
