@@ -4,12 +4,18 @@
 t_log* worker_logger;
 t_config* worker_config;
 int socket_master;
+int socket_storage;
 
-// CONFIG
+// CONFIG MASTER
 char* IP_MASTER;
 char* PUERTO_MASTER;
 char* LOG_LEVEL;
 char* PATH_QUERIES;
+
+// CONFIG STORAGE
+char* IP_STORAGE;
+char* PUERTO_STORAGE;
+int BLOCK_SIZE = 0;
 
 // PARAMETROS DE EJECUCION
 char* archivo_config;
@@ -29,6 +35,53 @@ void procesar_argumentos(int argc, char* argv[]) {
     
     archivo_config = argv[1];
     worker_id = atoi(argv[2]);
+}
+
+// =========================
+// CONEXIONES
+// =========================
+void conectar_al_storage() {
+    socket_storage = crear_conexion(worker_logger, "Worker", IP_STORAGE, PUERTO_STORAGE);
+    
+    if (socket_storage == -1) {
+        log_error(worker_logger, "Error al conectar con el Storage");
+        exit(EXIT_FAILURE);
+    }
+
+    // Enviar handshake al Storage
+    t_buffer* buffer = crear_buffer();
+    add_int_to_buffer(buffer, worker_id);
+    
+    t_paquete* paquete = crear_paquete(HANDSHAKE_WORKER, buffer);
+    enviar_paquete(paquete, socket_storage);
+
+    // Recibo el paquete de respuesta del storage y hago validaciones
+    op_code codigo;
+    if (recv(socket_storage, &codigo, sizeof(op_code), MSG_WAITALL) <= 0) {
+        log_error(worker_logger, "Error recibiendo op_code del Storage");
+        close(socket_storage);
+        exit(EXIT_FAILURE);
+    }
+
+    if(codigo != HANDSHAKE_WORKER) {
+        log_error(worker_logger, "Mensaje inesperado en handshake con Storage: %d", codigo);
+        close(socket_storage);
+        exit(EXIT_FAILURE);
+    }
+    
+    t_buffer* buffer_resp = recv_buffer(socket_storage);
+    if (!buffer_resp) {
+        log_error(worker_logger, "Error al recibir handshake de Storage");
+        exit(EXIT_FAILURE);
+    }
+
+    BLOCK_SIZE = extraer_int_de_buffer(buffer_resp);
+    
+    log_info(worker_logger, "Conexión al Storage exitosa. Block Size = %d", BLOCK_SIZE);
+
+    free(buffer);
+    free(paquete);
+    free(buffer_resp);
 }
 
 void conectar_al_master() {

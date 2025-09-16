@@ -19,6 +19,9 @@ void iniciar_config(char* ruta) {
     LOG_LEVEL = config_get_string_value(worker_config, "LOG_LEVEL");
     PATH_QUERIES = config_get_string_value(worker_config, "PATH_QUERIES");
     
+    IP_STORAGE = config_get_string_value(worker_config, "IP_STORAGE");
+    PUERTO_STORAGE = config_get_string_value(worker_config, "PUERTO_STORAGE");
+
     log_info(worker_logger, "Configuración cargada exitosamente");
 }
 

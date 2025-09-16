@@ -14,12 +14,18 @@
 extern t_log* worker_logger;
 extern t_config* worker_config;
 extern int socket_master;
+extern int socket_storage;
 
-// CONFIG
+// CONFIG MASTER
 extern char* IP_MASTER;
 extern char* PUERTO_MASTER;
 extern char* LOG_LEVEL;
 extern char* PATH_QUERIES;
+
+// CONFIG STORAGE
+extern char* IP_STORAGE;
+extern char* PUERTO_STORAGE;
+extern int BLOCK_SIZE;
 
 // PARAMETROS DE EJECUCION
 extern char* archivo_config;
@@ -41,6 +47,7 @@ typedef struct {
 // FUNCIONES
 void procesar_argumentos(int argc, char* argv[]);
 void conectar_al_master();
+void conectar_al_storage();
 void procesar_mensajes_master();
 void ejecutar_query(void* arg);
 void ejecutar_instruccion(instruccion_t* inst, uint32_t query_id);
