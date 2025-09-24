@@ -17,6 +17,11 @@ char* IP_STORAGE;
 char* PUERTO_STORAGE;
 int BLOCK_SIZE = 0;
 
+// CONFIG WORKER
+int TAM_MEMORIA;
+int RETARDO_MEMORIA;
+char* ALGORITMO_REEMPLAZO;
+
 // PARAMETROS DE EJECUCION
 char* archivo_config;
 int worker_id;
@@ -316,14 +321,13 @@ void ejecutar_query(void* arg) {
     }
     pthread_mutex_unlock(&mx_ejecucion);
     
-cleanup_lineas:
+cleanup:
     // Liberar memoria de líneas
     for (int i = 0; i < total_lineas; i++) {
         free(lineas[i]);
     }
     free(lineas);
     
-cleanup:
     free(datos->path_query);
     free(datos);
 }

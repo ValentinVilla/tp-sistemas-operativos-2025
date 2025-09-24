@@ -27,6 +27,11 @@ extern char* IP_STORAGE;
 extern char* PUERTO_STORAGE;
 extern int BLOCK_SIZE;
 
+// CONFIG WORKER
+extern int TAM_MEMORIA;
+extern int RETARDO_MEMORIA;
+extern char* ALGORITMO_REEMPLAZO;
+
 // PARAMETROS DE EJECUCION
 extern char* archivo_config;
 extern int worker_id;

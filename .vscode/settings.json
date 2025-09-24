@@ -1,5 +1,11 @@
 {
     "files.associations": {
-        "storage.h": "c"
+        "storage.h": "c",
+        "gestor_worker.h": "c",
+        "inicializar_estructuras.h": "c",
+        "memoria_interna.h": "c",
+        "list.h": "c",
+        "numbers": "c",
+        "time.h": "c"
     }
 }

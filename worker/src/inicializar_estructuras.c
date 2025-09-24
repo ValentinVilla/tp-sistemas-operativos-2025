@@ -22,6 +22,10 @@ void iniciar_config(char* ruta) {
     IP_STORAGE = config_get_string_value(worker_config, "IP_STORAGE");
     PUERTO_STORAGE = config_get_string_value(worker_config, "PUERTO_STORAGE");
 
+    TAM_MEMORIA = config_get_int_value(worker_config, "TAM_MEMORIA");
+    RETARDO_MEMORIA = config_get_int_value(worker_config, "RETARDO_MEMORIA");
+    ALGORITMO_REEMPLAZO = config_get_string_value(worker_config, "ALGORITMO_REEMPLAZO");
+
     log_info(worker_logger, "Configuración cargada exitosamente");
 }
 
