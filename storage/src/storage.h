@@ -20,10 +20,13 @@ extern char* PUERTO_ESCUCHA;
 extern int BLOCK_SIZE;
 extern char* PUNTO_MONTAJE;
 extern int FS_SIZE;
+extern int RETARDO_OPERACION;
+extern int RETARDO_ACCESO_BLOQUE;
 
 // FUNCIONES
 void iniciar_storage(char* archivo_config);
 void iniciar_config(char* ruta);
 void esperar_conexiones();
+void atender_worker(void* arg);
 
 #endif

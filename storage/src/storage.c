@@ -8,6 +8,8 @@ char* PUERTO_ESCUCHA;
 char* PUNTO_MONTAJE;
 int FS_SIZE;         
 int BLOCK_SIZE = 128;  // valor por defecto, se pisa con config
+int RETARDO_OPERACION;
+int RETARDO_ACCESO_BLOQUE;
 
 void iniciar_storage(char* archivo_config) {
     storage_logger = log_create("storage.log", "Storage", 1, LOG_LEVEL_INFO);
@@ -32,6 +34,8 @@ void iniciar_config(char* ruta) {
 
     PUERTO_ESCUCHA = config_get_string_value(storage_config, "PUERTO_ESCUCHA");
     PUNTO_MONTAJE = config_get_string_value(storage_config, "PUNTO_MONTAJE");
+    RETARDO_OPERACION = config_get_int_value(storage_config, "RETARDO_OPERACION");
+    RETARDO_ACCESO_BLOQUE = config_get_int_value(storage_config, "RETARDO_ACCESO_BLOQUE");
 
     // Construir path al superblock.config
     char path_superblock[512];
@@ -58,18 +62,36 @@ void esperar_conexiones() {
 
         if (socket_cliente != -1) {
             log_info(storage_logger, "Nuevo Worker conectado");
+        
+            pthread_t hilo_worker;
+            int* socket_cliente_puntero = malloc(sizeof(int));
+            *socket_cliente_puntero = socket_cliente;
 
-            op_code codigo;
-            if (recv(socket_cliente, &codigo, sizeof(op_code), MSG_WAITALL) <= 0) {
-                log_error(storage_logger, "Error recibiendo op_code del Worker");
+            pthread_create(&hilo_worker, NULL, (void*)atender_worker, socket_cliente_puntero);
+            pthread_detach(hilo_worker);
+        }
+    }
+}
+
+
+void atender_worker(void* arg) {
+    int socket_cliente = *((int*) arg);
+    free(arg);
+
+    while (1) {
+        op_code codigo;
+        if (recv(socket_cliente, &codigo, sizeof(op_code), MSG_WAITALL) <= 0) {
+                log_warning(storage_logger, "Worker desconectado");
                 close(socket_cliente);
-                continue;
-            }
+                break;
+        }
 
-            if (codigo == HANDSHAKE_WORKER) {
-                t_buffer* buffer = recv_buffer(socket_cliente);
+        t_buffer* buffer = recv_buffer(socket_cliente);
+
+        switch (codigo) {
+
+            case HANDSHAKE_WORKER: {
                 int worker_id = extraer_int_de_buffer(buffer);
-
                 log_info(storage_logger, "Handshake recibido de Worker ID=%d", worker_id);
 
                 // Responder con BLOCK_SIZE
@@ -79,13 +101,103 @@ void esperar_conexiones() {
                 t_paquete* paquete = crear_paquete(HANDSHAKE_WORKER, buffer_resp);
                 enviar_paquete(paquete, socket_cliente);
 
-                free(buffer);
                 free(buffer_resp);
                 free(paquete);
-            } else {
-                log_warning(storage_logger, "Mensaje inesperado en handshake: %d", codigo);
-                close(socket_cliente);
+                break;
             }
+
+            case OP_CREATE_FILE:
+                /*
+                 * 🔧 Crear un nuevo File:Tag
+                 * Recibe: nombre del File y Tag inicial.
+                 * Pasos:
+                 * 1. Validar que no exista el File:Tag.
+                 * 2. Crear el directorio correspondiente y metadata (estado WORK_IN_PROGRESS, sin bloques asignados).
+                 * 3. Aplicar RETARDO_OPERACION antes de responder.
+                 * 4. Responder OK o error (FILE_TAG_PREEXISTENTE, por ejemplo).
+                 */
+                break;
+
+            case OP_TRUNCATE_FILE:
+                /*
+                 * ✂️ Truncado de archivo
+                 * Recibe: File:Tag y nuevo tamaño.
+                 * Pasos:
+                 * 1. Validar existencia y estado (no COMMITED).
+                 * 2. Si agranda: asignar nuevos bloques (físicos = 0 al inicio).
+                 * 3. Si achica: liberar bloques y actualizar bitmap.
+                 * 4. Aplicar RETARDO_OPERACION + RETARDO_ACCESO_BLOQUE por cada bloque modificado.
+                 */
+                break;
+
+            case OP_TAG_FILE:
+                /*
+                 * 🏷️ Crear nuevo Tag desde otro Tag existente
+                 * Recibe: File, Tag origen, Tag destino.
+                 * Pasos:
+                 * 1. Validar existencia del Tag origen.
+                 * 2. Copiar completamente el directorio y metadata.
+                 * 3. Cambiar estado del nuevo Tag a WORK_IN_PROGRESS.
+                 */
+                break;
+
+            case OP_COMMIT_TAG:
+                /*
+                 * ✅ Confirmar un Tag
+                 * Recibe: File:Tag
+                 * Pasos:
+                 * 1. Validar que exista y no esté ya COMMITED.
+                 * 2. Marcar como COMMITED en metadata.
+                 * 3. Para cada bloque lógico:
+                 *    - Calcular hash del contenido.
+                 *    - Buscar si existe otro bloque con el mismo hash.
+                 *    - Si existe, liberar bloque físico actual y apuntar al existente.
+                 *    - Si no, agregar hash al archivo blocks_hash_index.config.
+                 */
+                break;
+
+            case OP_WRITE_BLOCK:
+                /*
+                 * ✍️ Escritura de bloque lógico
+                 * Recibe: File:Tag, número de bloque lógico, contenido.
+                 * Pasos:
+                 * 1. Validar que File:Tag exista y no esté COMMITED.
+                 * 2. Validar que el bloque esté asignado.
+                 * 3. Si el bloque físico no está referenciado por nadie más → escribir directamente.
+                 *    Si está compartido → copiar contenido a un nuevo bloque físico y actualizar referencia.
+                 * 4. Aplicar RETARDO_OPERACION + RETARDO_ACCESO_BLOQUE.
+                 */
+                break;
+
+            case OP_READ_BLOCK:
+                /*
+                 * 📖 Lectura de bloque lógico
+                 * Recibe: File:Tag, número de bloque lógico.
+                 * Pasos:
+                 * 1. Validar existencia.
+                 * 2. Leer contenido del bloque físico correspondiente.
+                 * 3. Aplicar RETARDO_OPERACION + RETARDO_ACCESO_BLOQUE.
+                 * 4. Enviar contenido al Worker.
+                 */
+                break;
+
+            case OP_DELETE_TAG:
+                /*
+                 * 🗑️ Eliminar un Tag
+                 * Recibe: File:Tag
+                 * Pasos:
+                 * 1. Validar existencia.
+                 * 2. Eliminar directorio correspondiente.
+                 * 3. Liberar bloques físicos no referenciados por otros.
+                 * 4. Actualizar bitmap.
+                 * 5. Aplicar RETARDO_OPERACION.
+                 */
+                break;
+
+            default:
+                log_warning(storage_logger, "Código de operación desconocido: %d", codigo);
+                break;
         }
+        free(buffer);
     }
 }
