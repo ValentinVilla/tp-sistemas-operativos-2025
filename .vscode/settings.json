@@ -6,6 +6,9 @@
         "memoria_interna.h": "c",
         "list.h": "c",
         "numbers": "c",
-        "time.h": "c"
+        "time.h": "c",
+        "fs_init.h": "c",
+        "bitarray.h": "c",
+        "stdlib.h": "c"
     }
 }

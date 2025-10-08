@@ -7,6 +7,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <utils/utils.h>
+#include <commons/log.h>
+#include <commons/config.h>
 
 // GLOBALES
 extern t_log* storage_logger;
