@@ -22,7 +22,7 @@ typedef enum {
 
 typedef struct {
     tipo_instruccion_t tipo;
-    char* file_tag;
+    char* file_tag;          // esto es File:Tag
     char* file_tag_destino;  // Para TAG
     int direccion_base;      // Para WRITE/READ
     int tamaño;              // Para TRUNCATE/READ

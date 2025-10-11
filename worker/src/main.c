@@ -6,8 +6,11 @@ int main(int argc, char* argv[]) {
     iniciar_worker(archivo_config);
     
     conectar_al_storage();
-    conectar_al_master();
+
+    memoria_inicializar();
     
+    conectar_al_master();
+
     procesar_mensajes_master();
     
     log_info(worker_logger, "Worker finalizando");

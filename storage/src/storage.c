@@ -107,6 +107,11 @@ void atender_worker(void* arg) {
             }
 
             case OP_CREATE_FILE:
+                char* nombreFile = extraer_string_de_buffer(buffer);
+                char* tagFile = extraer_string_de_buffer(buffer);
+
+                log_info(storage_logger, "Crear File:Tag %s:%s", nombreFile, tagFile);
+
                 /*
                  * 🔧 Crear un nuevo File:Tag
                  * Recibe: nombre del File y Tag inicial.

@@ -336,7 +336,22 @@ void ejecutar_instruccion(instruccion_t* inst, uint32_t query_id) {
     switch (inst->tipo) {
         case INST_CREATE:
             log_info(worker_logger, "Query %d: Ejecutando CREATE %s", query_id, inst->file_tag);
-            // TODO: Comunicación con Storage
+
+            t_buffer *buffer = crear_buffer();
+            // sea inst->file_tag es el nombre del archivo a crear y el  tag => MATERIAS:BASE
+            char* nombreFile = strtok(inst->file_tag, ":"); // esto lo que ahce es separar el string en dos partes
+            char* tagFile = strtok(NULL, ":"); 
+            
+            add_string_to_buffer(buffer, nombreFile);
+            add_string_to_buffer(buffer, tagFile);
+
+            t_paquete *paquete = crear_paquete(OP_CREATE_FILE, buffer);
+
+            enviar_paquete(paquete, socket_storage);
+
+            free(buffer);
+            free(paquete);
+
             break;
             
         case INST_TRUNCATE:
