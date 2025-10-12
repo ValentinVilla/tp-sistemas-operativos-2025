@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-#include <utils/hello.h>
-=======
 #include "worker.h"
->>>>>>> origin/avanzes_worker
 
 int main(int argc, char* argv[]) {
     procesar_argumentos(argc, argv);
