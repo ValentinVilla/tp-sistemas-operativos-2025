@@ -1,0 +1,14 @@
+{
+    "files.associations": {
+        "storage.h": "c",
+        "gestor_worker.h": "c",
+        "inicializar_estructuras.h": "c",
+        "memoria_interna.h": "c",
+        "list.h": "c",
+        "numbers": "c",
+        "time.h": "c",
+        "fs_init.h": "c",
+        "bitarray.h": "c",
+        "stdlib.h": "c"
+    }
+}
