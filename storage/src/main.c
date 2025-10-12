@@ -1,9 +1,5 @@
-<<<<<<< HEAD
-#include <utils/hello.h>
-=======
 #include "storage.h"
 #include "fs_init.h"
->>>>>>> origin/avanzes_worker
 
 int main(int argc, char* argv[]) {
     if (argc < 2) {
