@@ -172,8 +172,3 @@ void crear_initial_file() {
     snprintf(path_phys0000, sizeof(path_phys0000), "%s/physical_blocks/block0000.dat", PUNTO_MONTAJE);
     link(path_phys0000, path_block0000);
 }
-
-bool existe_archivo(char* file, char* tag){
-    // Crear funcion para ver si existe un file y tag determinado
-
-}

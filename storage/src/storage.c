@@ -106,7 +106,7 @@ void atender_worker(void *arg)
             log_info(storage_logger, "Handshake recibido de Worker ID=%d", worker_id);
 
             // Responder con BLOCK_SIZE
-            enviar_respuesta(BLOCK_SIZE, socket_cliente, HANDSHAKE_WORKER)
+            enviar_respuesta(BLOCK_SIZE, socket_cliente, HANDSHAKE_WORKER);
             break;
         }
 
