@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-#include <utils/hello.h>
-=======
 #include "query_control.h"
->>>>>>> origin/avanzes_worker
 
 int main(int argc, char *argv[])
 {
