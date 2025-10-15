@@ -131,6 +131,8 @@ void atender_worker(void *arg)
             break;
 
         case OP_TRUNCATE_FILE:
+
+        log_info(storage_logger, "Truncate File:Tag %s:%s", nombreFile, tagFile);
             /*
              * ✂️ Truncado de archivo
              * Recibe: File:Tag y nuevo tamaño.
