@@ -370,7 +370,8 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
         t_buffer *buffer = crear_buffer();
         // sea inst->file_tag es el nombre del archivo a crear y el  tag => MATERIAS:BASE
-        char *nombreFile = strtok(inst->file_tag, ":"); // esto lo que ahce es separar el string en dos partes
+        char *file_tag_copy = strdup(inst->file_tag); // Hacer copia para no modificar el original
+        char *nombreFile = strtok(file_tag_copy, ":"); // esto lo que ahce es separar el string en dos partes
         char *tagFile = strtok(NULL, ":");
 
         add_string_to_buffer(buffer, nombreFile);
@@ -380,6 +381,7 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
         enviar_paquete(paquete, socket_storage);
 
+        free(file_tag_copy);
         free(buffer);
         free(paquete);
 
@@ -391,8 +393,8 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
         t_buffer *buffer_truncate = crear_buffer();
 
-
-        char *nombreFile_trunc = strtok(inst->file_tag, ":");
+        char *file_tag_copy_trunc = strdup(inst->file_tag); // Hacer copia
+        char *nombreFile_trunc = strtok(file_tag_copy_trunc, ":");
         char *tagFile_trunc = strtok(NULL, ":");
 
         add_string_to_buffer(buffer_truncate, nombreFile_trunc); // "MATERIAS"
@@ -402,6 +404,7 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         t_paquete *paquete_truncate = crear_paquete(OP_TRUNCATE_FILE, buffer_truncate);
         enviar_paquete(paquete_truncate, socket_storage);
 
+        free(file_tag_copy_trunc);
         free(buffer_truncate);
         free(paquete_truncate);
         break;
@@ -416,28 +419,29 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         break;
 
 
-        case INST_READ:
+    case INST_READ:
         log_info(worker_logger, "Query %d: Ejecutando READ %s %d %d",
                  query_id, inst->file_tag, inst->direccion_base, inst->tamaño);
-    
+
         //leemos
         char* contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamaño);
-    
-  
-        char mensaje_lectura[512];
-        snprintf(mensaje_lectura, sizeof(mensaje_lectura),
-                 "Archivo %s, contenido: %s",
-                 inst->file_tag, contenido_leido);
-    
+
+        if (!contenido_leido) {
+            log_error(worker_logger, "Query %d: Error al leer de memoria", query_id);
+            break;
+        }
+
+        // Enviar al Master
         t_buffer *buffer_lectura = crear_buffer();
         add_uint32_to_buffer(buffer_lectura, query_id);
-        add_string_to_buffer(buffer_lectura, mensaje_lectura);
-    
+        add_string_to_buffer(buffer_lectura, inst->file_tag);
+        add_string_to_buffer(buffer_lectura, contenido_leido);
+
         t_paquete *paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
         enviar_paquete(paquete_lectura, socket_master);
-    
-  
+
         free(contenido_leido);  // memoria_leer hace malloc del buffer
+        free(buffer_lectura->stream);  // Liberar el stream del buffer
         free(buffer_lectura);
         free(paquete_lectura);
         break;
@@ -445,7 +449,31 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
     case INST_TAG:
         log_info(worker_logger, "Query %d: Ejecutando TAG %s %s",
                  query_id, inst->file_tag, inst->file_tag_destino);
-        // TODO: Comunicación con Storage
+
+        t_buffer *buffer_tag = crear_buffer();
+
+        // Hacer copias para no modificar los originales
+        char *file_tag_copy_origen = strdup(inst->file_tag);
+        char *file_tag_copy_destino = strdup(inst->file_tag_destino);
+
+        char *nombreFile_origen = strtok(file_tag_copy_origen, ":");
+        char *tagFile_origen = strtok(NULL, ":");
+
+        char *nombreFile_destino = strtok(file_tag_copy_destino, ":");
+        char *tagFile_destino = strtok(NULL, ":");
+
+        add_string_to_buffer(buffer_tag, nombreFile_origen);
+        add_string_to_buffer(buffer_tag, tagFile_origen);
+        add_string_to_buffer(buffer_tag, nombreFile_destino);
+        add_string_to_buffer(buffer_tag, tagFile_destino);
+
+        t_paquete *paquete_tag = crear_paquete(OP_TAG_FILE, buffer_tag);
+        enviar_paquete(paquete_tag, socket_storage);
+
+        free(file_tag_copy_origen);
+        free(file_tag_copy_destino);
+        free(buffer_tag);
+        free(paquete_tag);
         break;
 
     case INST_COMMIT:

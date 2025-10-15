@@ -9,6 +9,7 @@
 #include <string.h>
 #include <utils/utils.h>
 #include "parser_query.h"
+#include "memoria_interna.h"
 
 // GLOBALES
 extern t_log* worker_logger;
