@@ -409,26 +409,35 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
     case INST_WRITE:
         log_info(worker_logger, "Query %d: Ejecutando WRITE %s %d %s",
                  query_id, inst->file_tag, inst->direccion_base, inst->contenido);
-        // TODO: Memoria Interna + Storage
+        
+                 memoria_escribir(query_id, inst->file_tag, inst->direccion_base, inst->contenido);
+                 //faltan cosas dentro de esta funcion (esa funcion la estaba)
+    
         break;
 
-    case INST_READ:
+
+        case INST_READ:
         log_info(worker_logger, "Query %d: Ejecutando READ %s %d %d",
                  query_id, inst->file_tag, inst->direccion_base, inst->tamaño);
-
-        // Enviar mensaje de lectura al Master
+    
+        //leemos
+        char* contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamaño);
+    
+  
         char mensaje_lectura[512];
         snprintf(mensaje_lectura, sizeof(mensaje_lectura),
-                 "Archivo %s, contenido: DATOS_LEIDOS_DESDE_%d",
-                 inst->file_tag, inst->direccion_base);
-
+                 "Archivo %s, contenido: %s",
+                 inst->file_tag, contenido_leido);
+    
         t_buffer *buffer_lectura = crear_buffer();
         add_uint32_to_buffer(buffer_lectura, query_id);
         add_string_to_buffer(buffer_lectura, mensaje_lectura);
-
+    
         t_paquete *paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
         enviar_paquete(paquete_lectura, socket_master);
-
+    
+  
+        free(contenido_leido);  // memoria_leer hace malloc del buffer
         free(buffer_lectura);
         free(paquete_lectura);
         break;
