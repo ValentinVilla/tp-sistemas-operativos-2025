@@ -478,17 +478,60 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
     case INST_COMMIT:
         log_info(worker_logger, "Query %d: Ejecutando COMMIT %s", query_id, inst->file_tag);
-        // TODO: Comunicación con Storage
+
+        // Hacer flush de las páginas modificadas antes de hacer commit
+        flush_file(inst->file_tag, query_id);
+
+        // Enviar COMMIT al Storage
+        t_buffer *buffer_commit = crear_buffer();
+        char *file_tag_copy_commit = strdup(inst->file_tag);
+        char *nombreFile_commit = strtok(file_tag_copy_commit, ":");
+        char *tagFile_commit = strtok(NULL, ":");
+
+        add_string_to_buffer(buffer_commit, nombreFile_commit);
+        add_string_to_buffer(buffer_commit, tagFile_commit);
+
+        t_paquete *paquete_commit = crear_paquete(OP_COMMIT_TAG, buffer_commit);
+        enviar_paquete(paquete_commit, socket_storage);
+
+        // Liberar páginas de memoria interna después del commit
+        liberar_paginas_file(inst->file_tag, query_id);
+
+        free(file_tag_copy_commit);
+        free(buffer_commit->stream);
+        free(buffer_commit);
+        free(paquete_commit);
         break;
 
     case INST_FLUSH:
         log_info(worker_logger, "Query %d: Ejecutando FLUSH %s", query_id, inst->file_tag);
-        // TODO: Memoria Interna → Storage
+
+        // FLUSH solo escribe las páginas modificadas al Storage, no libera memoria
+        flush_file(inst->file_tag, query_id);
         break;
 
     case INST_DELETE:
         log_info(worker_logger, "Query %d: Ejecutando DELETE %s", query_id, inst->file_tag);
-        // TODO: Comunicación con Storage
+
+        // Liberar páginas de memoria interna primero
+        liberar_paginas_file(inst->file_tag, query_id);
+
+        // Enviar DELETE al Storage
+        t_buffer *buffer_delete = crear_buffer();
+        char *file_tag_copy_delete = strdup(inst->file_tag);
+        char *nombreFile_delete = strtok(file_tag_copy_delete, ":");
+        char *tagFile_delete = strtok(NULL, ":");
+
+        add_string_to_buffer(buffer_delete, nombreFile_delete);
+        add_string_to_buffer(buffer_delete, tagFile_delete);
+
+        t_paquete *paquete_delete = crear_paquete(OP_DELETE_TAG, buffer_delete);
+        enviar_paquete(paquete_delete, socket_storage);
+
+        free(file_tag_copy_delete);
+        free(buffer_delete->stream);
+        free(buffer_delete);
+        free(paquete_delete);
         break;
 
     case INST_END:
