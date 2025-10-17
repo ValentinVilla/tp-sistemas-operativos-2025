@@ -68,25 +68,48 @@ static entrada_pagina_t* seleccionar_victima_LRU() {
 
 static entrada_pagina_t* seleccionar_victima_CLOCKM() {
     int total = list_size(tabla_paginas);
-    while (1) {
+    entrada_pagina_t* candidato = NULL;
+    int vueltas = 0;
+
+    while (vueltas < 2) {
         entrada_pagina_t* e = list_get(tabla_paginas, puntero_clock);
 
         if (!e->uso && !e->modificado) {
-            // caso ideal: uso=0 y modificado=0
-            return e;
+            // Caso ideal: uso=0 y modificado=0, retornamos inmediatamente
+            int victima_idx = puntero_clock;
+            puntero_clock = (puntero_clock + 1) % total;
+            return list_get(tabla_paginas, victima_idx);
         }
 
         if (!e->uso && e->modificado) {
-            // candidato posible, pero si no encuentro otro lo elijo después
-            entrada_pagina_t* candidato = e;
-            puntero_clock = (puntero_clock + 1) % total;
-            return candidato;
+            // Candidato posible (uso=0, modificado=1)
+            // Guardar el primero que encontremos, pero seguir buscando
+            if (candidato == NULL) {
+                candidato = e;
+            }
         }
 
-        // si uso=1, lo bajo a 0 y sigo
-        e->uso = false;
+        if (e->uso) {
+            // Si uso=1, bajarlo a 0 y continuar
+            e->uso = false;
+        }
+
+        // Avanzar el puntero
         puntero_clock = (puntero_clock + 1) % total;
+
+        // Si completamos una vuelta completa
+        if (puntero_clock == 0) {
+            vueltas++;
+            // Si ya tenemos un candidato (0,1) y dimos una vuelta, retornarlo
+            if (candidato != NULL) {
+                return candidato;
+            }
+        }
     }
+
+    // Si después de 2 vueltas no encontramos nada (no debería pasar),
+    // retornar el candidato o la primera página
+    return candidato != NULL ? candidato : list_get(tabla_paginas, 0);
 }
 
 // Selección según config
@@ -95,6 +118,111 @@ static entrada_pagina_t* seleccionar_victima() {
         return seleccionar_victima_LRU();
     }
     return seleccionar_victima_CLOCKM();
+}
+
+// ======================
+// Comunicación con Storage
+// ======================
+static bool enviar_pagina_storage(const char* file_tag, int num_pagina, void* origen) {
+    // Parsear file_tag "MATERIAS:BASE" -> "MATERIAS" y "BASE"
+    char* file_tag_copy = strdup(file_tag);
+    char* nombreFile = strtok(file_tag_copy, ":");
+    char* tagFile = strtok(NULL, ":");
+
+    if (!nombreFile || !tagFile) {
+        log_error(worker_logger, "Error: file_tag inválido '%s'", file_tag);
+        free(file_tag_copy);
+        return false;
+    }
+
+    // Crear buffer con: nombreFile, tagFile, num_bloque, contenido
+    t_buffer* buffer = crear_buffer();
+    add_string_to_buffer(buffer, nombreFile);
+    add_string_to_buffer(buffer, tagFile);
+    add_int_to_buffer(buffer, num_pagina);  // número de bloque lógico
+    add_to_buffer(buffer, origen, BLOCK_SIZE);  // contenido del bloque
+
+    // Enviar OP_WRITE_BLOCK al Storage
+    t_paquete* paquete = crear_paquete(OP_WRITE_BLOCK, buffer);
+    enviar_paquete(paquete, socket_storage);
+
+    free(file_tag_copy);
+    free(buffer);
+    free(paquete);
+
+    // Recibir confirmación del Storage
+    op_code codigo;
+    if (recv(socket_storage, &codigo, sizeof(op_code), MSG_WAITALL) <= 0) {
+        log_error(worker_logger, "Error recibiendo respuesta de OP_WRITE_BLOCK");
+        return false;
+    }
+
+    if (codigo != OP_WRITE_BLOCK) {
+        log_error(worker_logger, "Respuesta inesperada del Storage: %d", codigo);
+        return false;
+    }
+
+    // Recibir buffer de confirmación (puede estar vacío o con código de estado)
+    t_buffer* buffer_resp = recv_buffer(socket_storage);
+    if (buffer_resp) {
+        free(buffer_resp->stream);
+        free(buffer_resp);
+    }
+
+    return true;
+}
+
+static bool solicitar_pagina_storage(const char* file_tag, int num_pagina, void* destino) {
+    // Parsear file_tag "MATERIAS:BASE" -> "MATERIAS" y "BASE"
+    char* file_tag_copy = strdup(file_tag);
+    char* nombreFile = strtok(file_tag_copy, ":");
+    char* tagFile = strtok(NULL, ":");
+
+    if (!nombreFile || !tagFile) {
+        log_error(worker_logger, "Error: file_tag inválido '%s'", file_tag);
+        free(file_tag_copy);
+        return false;
+    }
+
+    // Crear buffer con: nombreFile, tagFile, num_bloque
+    t_buffer* buffer = crear_buffer();
+    add_string_to_buffer(buffer, nombreFile);
+    add_string_to_buffer(buffer, tagFile);
+    add_int_to_buffer(buffer, num_pagina);  // número de bloque lógico
+
+    // Enviar OP_READ_BLOCK al Storage
+    t_paquete* paquete = crear_paquete(OP_READ_BLOCK, buffer);
+    enviar_paquete(paquete, socket_storage);
+
+    free(file_tag_copy);
+    free(buffer);
+    free(paquete);
+
+    // Recibir respuesta del Storage
+    op_code codigo;
+    if (recv(socket_storage, &codigo, sizeof(op_code), MSG_WAITALL) <= 0) {
+        log_error(worker_logger, "Error recibiendo respuesta de OP_READ_BLOCK");
+        return false;
+    }
+
+    if (codigo != OP_READ_BLOCK) {
+        log_error(worker_logger, "Respuesta inesperada del Storage: %d", codigo);
+        return false;
+    }
+
+    // Recibir el buffer con los datos del bloque
+    t_buffer* buffer_resp = recv_buffer(socket_storage);
+    if (!buffer_resp) {
+        log_error(worker_logger, "Error al recibir datos del bloque");
+        return false;
+    }
+
+    // Copiar los datos recibidos al destino (debe ser BLOCK_SIZE bytes)
+    memcpy(destino, buffer_resp->stream, BLOCK_SIZE);
+
+    free(buffer_resp->stream);
+    free(buffer_resp);
+    return true;
 }
 
 // ======================
@@ -112,6 +240,13 @@ static entrada_pagina_t* cargar_pagina(const char* file_tag, int num_pagina, uin
         nueva->timestamp = timestamp_now();
         list_add(tabla_paginas, nueva);
 
+        // Traer página desde Storage
+        int marco_base = nueva->marco * BLOCK_SIZE;
+        if (!solicitar_pagina_storage(file_tag, num_pagina, memoria_interna + marco_base)) {
+            log_error(worker_logger, "Query %d: Error al traer página desde Storage", query_id);
+            // En caso de error, la página queda con datos basura pero al menos está estructurada
+        }
+
         log_info(worker_logger, "Query %d: - Memoria Add - File: %s - Pagina: %d - Marco: %d",
                  query_id, file_tag, num_pagina, nueva->marco);
         return nueva;
@@ -123,9 +258,12 @@ static entrada_pagina_t* cargar_pagina(const char* file_tag, int num_pagina, uin
              query_id, victima->file_tag, victima->pagina, file_tag, num_pagina);
 
     if (victima->modificado) {
-        // TODO: enviar al Storage
+        // Enviar página modificada al Storage antes de reemplazarla
         int marco_base = victima->marco * BLOCK_SIZE;
-        //storage_flush(victima->file_tag, victima->pagina, memoria_interna + marco_base, BLOCK_SIZE); TODO hacer esto en otro archivo en plan storadge_api.c
+        if (!enviar_pagina_storage(victima->file_tag, victima->pagina, memoria_interna + marco_base)) {
+            log_error(worker_logger, "Query %d: Error al enviar página modificada al Storage", query_id);
+            // Continuar de todos modos, los datos se pierden pero el sistema sigue
+        }
         victima->modificado = false;
     }
 
@@ -134,6 +272,12 @@ static entrada_pagina_t* cargar_pagina(const char* file_tag, int num_pagina, uin
     victima->pagina = num_pagina;
     victima->uso = true;
     victima->timestamp = timestamp_now();
+
+    // Traer la nueva página desde Storage
+    int marco_base = victima->marco * BLOCK_SIZE;
+    if (!solicitar_pagina_storage(file_tag, num_pagina, memoria_interna + marco_base)) {
+        log_error(worker_logger, "Query %d: Error al traer página desde Storage después de reemplazo", query_id);
+    }
 
     return victima;
 }
@@ -215,8 +359,16 @@ void flush_file(const char* file_tag, uint32_t query_id) {
         if (strcmp(entrada->file_tag, file_tag) == 0 && entrada->modificado) {
             log_info(worker_logger, "Query %d: FLUSH pagina %d del File %s",
                      query_id, entrada->pagina, entrada->file_tag);
-            // TODO: enviar a Storage
-            entrada->modificado = false;
+
+            // Enviar página modificada al Storage
+            int marco_base = entrada->marco * BLOCK_SIZE;
+            if (!enviar_pagina_storage(entrada->file_tag, entrada->pagina, memoria_interna + marco_base)) {
+                log_error(worker_logger, "Query %d: Error al hacer flush de página al Storage", query_id);
+                // Continuar con las demás páginas aunque esta falle
+            } else {
+                // Solo marcar como no modificada si el envío fue exitoso
+                entrada->modificado = false;
+            }
         }
     }
 
