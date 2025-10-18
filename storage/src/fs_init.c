@@ -12,7 +12,7 @@ void inicializar_filesystem(char* fresh_start) {
     } else {
         log_info(storage_logger, "FRESH_START=FALSE - Manteniendo contenido preexistente.");
     }
-    free(fresh_start);
+    
 }
 
 void limpiar_directorio(const char* path) {

@@ -30,4 +30,8 @@ void limpiar_directorio(const char* path);
 void crear_estructura_inicial();
 void crear_initial_file();
 
+// Funciones de creación de archivos/bloques
+bool crear_bloque_fisico(const char* blockname);
+bool crear_archivo_en_files(const char* fileName, const char* tagName, const char* hardlinkName);
+
 #endif

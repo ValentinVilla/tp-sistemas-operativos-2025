@@ -1,6 +1,25 @@
 #include "storage.h"
 #include "fs_init.h"
 
+void test(){
+    printf("Iniciando pruebas del sistema de archivos...\n");
+    crear_archivo_en_files("archivo2", "tag1", "hardlink1");
+    printf("Archivo creado con exito.\n");
+    listar_archivos_y_tags();
+
+    const char data[] = "AA"; // Datos a escribir
+    size_t dataSize = sizeof(data) - 1; // Tamaño de los datos (sin incluir el terminador nulo)
+    size_t byteStart = 1; // Segundo byte (índice 1)
+    size_t length = 2; // Longitud de los datos a escribir
+
+    if (modificar_archivo_fisico(1, data, dataSize, byteStart, length)) {
+        printf("Datos escritos correctamente en el bloque 1.\n");
+    } else {
+        printf("Error al escribir datos en el bloque 1.\n");
+    }
+
+}
+
 int main(int argc, char* argv[]) {
     if (argc < 2) {
         printf("Uso: %s [archivo_config]\n", argv[0]);
@@ -13,7 +32,7 @@ int main(int argc, char* argv[]) {
     inicializar_filesystem(fresh_start);
     
 
-    esperar_conexiones();
+    // esperar_conexiones();
     
     return 0;
 }
