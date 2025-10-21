@@ -45,7 +45,7 @@ void listar_archivos_y_tags()
 bool existe_archivo(char *file, char *tag)
 {
     char path[PATH_MAX];
-    snprintf(path, sizeof(path), "/storage/files/%s/%s",PUNTO_MONTAJE ,file, tag);
+    snprintf(path, sizeof(path), "/storage/files/%s/%s", PUNTO_MONTAJE, file, tag);
     printf("Verificando existencia del archivo en la ruta: %s\n", path); // Agregado para depuración
     if (access(path, F_OK) == 0)
     {
@@ -156,7 +156,7 @@ bool modificar_archivo_fisico(int blockNumber, const char *data, size_t dataSize
     return true;
 }
 
-bool crear_archivo_en_files(const char *fileName, const char *tagName, const char *hardlinkName)
+bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagName, const char *hardlinkName)
 {
     if (!fileName || !tagName || !hardlinkName)
         return false;
@@ -182,7 +182,7 @@ bool crear_archivo_en_files(const char *fileName, const char *tagName, const cha
     }
 
     // PUNTO_MONTAJE/files/<fileName>/<tagName>/<hardlinkName>.dat
-    snprintf(filepath, sizeof(filepath), "%s/%s.dat", dirdoc, hardlinkName);
+    snprintf(filepath, sizeof(filepath), "%s/%s.dat", dirdoc, hardlinkName); //corregir esto que no va
 
     FILE *f = fopen(filepath, "wx");
     if (!f)
@@ -211,12 +211,16 @@ bool crear_archivo_en_files(const char *fileName, const char *tagName, const cha
     fprintf(meta, "BLOCKS=[]\n");
     fprintf(meta, "ESTADO=WORK_IN_PROGRESS\n");
     fclose(meta);
+
+    log_info(storage_logger, "##%d - File Creado %s:%s", query_id, fileName, tagName);
+
+
     return true;
 }
 
 // FUNCION TRUNCAR
 
-bool truncar_file_tag(const char *fileName, const char *tagName, int nuevo_tamanio)
+bool truncar_file_tag(int query_id, const char *fileName, const char *tagName, int nuevo_tamanio)
 {
 
     char path_meta[PATH_MAX];
@@ -247,11 +251,11 @@ bool truncar_file_tag(const char *fileName, const char *tagName, int nuevo_taman
         log_error(storage_logger, "El campo BLOCKS del metadata esta vacio o no existe");
     }
 
-    int bloques_necesarios = ceil((double)nuevo_tamanio / (double)BLOCK_SIZE); //ceil redondea para arriba
+    int bloques_necesarios = ceil((double)nuevo_tamanio / (double)BLOCK_SIZE); // ceil redondea para arriba
 
     log_info(storage_logger, "Truncando %s:%s → tamaño actual %d bytes, nuevo %d bytes (%d → %d bloques)", fileName, tagName, tamanio_actual, nuevo_tamanio, bloques_actuales_count, bloques_necesarios);
 
-    //ruta logical blocks
+    // ruta logical blocks
     char path_logical[PATH_MAX];
     snprintf(path_logical, sizeof(path_logical),
              "%s/files/%s/%s/logical_blocks", PUNTO_MONTAJE, fileName, tagName);
@@ -306,7 +310,7 @@ bool truncar_file_tag(const char *fileName, const char *tagName, int nuevo_taman
     sprintf(tamanio_str, "%d", nuevo_tamanio);
 
     // armar la cadena BLOCKS=[0,0,0,...] a mano
-    char new_blocks_str[1024]; //tratar de imprementarlo dinamico
+    char new_blocks_str[1024]; // tratar de imprementarlo dinamico
     int pos = 0;
 
     pos += sprintf(new_blocks_str + pos, "[");
@@ -324,6 +328,94 @@ bool truncar_file_tag(const char *fileName, const char *tagName, int nuevo_taman
     config_save(meta);
     config_destroy(meta);
 
-    log_info(storage_logger, "Truncado completado correctamente para %s:%s", fileName, tagName);
+    log_info(storage_logger, "##%d - File Truncado %s:%s - Tamaño: %d", query_id, fileName, tagName, nuevo_tamanio);
+
+    return true;
+}
+
+bool tag_file(int query_id, const char *fileName, const char *tagOrigen, const char *tagDestino)
+{
+
+    // verifico que exista el path del tag origen
+    char path_origen[PATH_MAX];
+    snprintf(path_origen, sizeof(path_origen), "%s/files/%s/%s", PUNTO_MONTAJE, fileName, tagOrigen);
+
+    if (access(path_origen, F_OK) != 0)
+    {
+        log_error(storage_logger, "El tag de origen no existe: %s", path_origen);
+        return false;
+    }
+
+    // creo el directorio del tag destino
+    char path_destino[PATH_MAX];
+    snprintf(path_destino, sizeof(path_destino),
+             "%s/files/%s/%s", PUNTO_MONTAJE, fileName, tagDestino);
+
+    if (mkdir(path_destino, 0777) == -1)
+    {
+        if (errno == EEXIST)
+        {
+            log_error(storage_logger, "El tag destino ya existe: %s", path_destino);
+            return false;
+        }
+        else
+        {
+            log_error(storage_logger, "Error creando el directorio destino: %s", strerror(errno));
+            return false;
+        }
+    }
+
+    log_info(storage_logger, "Directorio destino creado correctamente: %s", path_destino);
+
+    // busco el path de la metadata y copiamos los valores del metadata en la estructura de metadata
+    metadata_t metadata_origen;
+
+    char path_meta_origen[PATH_MAX];
+    snprintf(path_meta_origen, sizeof(path_meta_origen), "%s/metadata.config", path_origen);
+
+    t_config *meta = config_create(path_meta_origen);
+    if (!meta)
+    {
+        log_error(storage_logger, "No se pudo abrir el metadata del tag origen: %s", path_meta_origen);
+        return false;
+    }
+
+    // aca copiamos los valores
+    metadata_origen.tamanio = config_get_int_value(meta, "TAMANIO");
+
+    strcpy(metadata_origen.estado, config_get_string_value(meta, "ESTADO"));
+
+    metadata_origen.blocks = config_get_array_value(meta, "BLOCKS");
+
+    config_destroy(meta);
+
+    // armamos el path destino
+    char path_meta_destino[PATH_MAX];
+    snprintf(path_meta_destino, sizeof(path_meta_destino), "%s/files/%s/%s/metadata.config", PUNTO_MONTAJE, fileName, tagDestino);
+
+    // crreamos el archivo nuevo de metadata
+    FILE *meta_destino = fopen(path_meta_destino, "w");
+    if (!meta_destino)
+    {
+        log_error(storage_logger, "No se pudo crear el metadata destino: %s", path_meta_destino);
+        return false;
+    }
+
+    // escribimos en archivo
+    fprintf(meta_destino, "TAMANIO=%d\n", metadata_origen.tamanio);
+    fprintf(meta_destino, "BLOCKS=[");
+
+    for (int i = 0; metadata_origen.blocks[i] != NULL; i++)
+    {
+        fprintf(meta_destino, "%s", metadata_origen.blocks[i]);
+        if (metadata_origen.blocks[i + 1] != NULL)
+            fprintf(meta_destino, ",");
+    }
+
+    fprintf(meta_destino, "]\n");
+    fprintf(meta_destino, "ESTADO=WORK_IN_PROGRESS\n");
+    fclose(meta_destino);
+
+    log_info(storage_logger, "##%d - Tag creado %s:%s", query_id, fileName, tagDestino);
     return true;
 }
