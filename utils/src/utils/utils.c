@@ -79,7 +79,7 @@ t_buffer* recv_buffer(int socket_cliente)
 			exit(EXIT_FAILURE);
 		}
 	}else{
-		perror("Error al recibir el tamaño del buffer de la conexion");
+		perror("Error al recibir el tamanio del buffer de la conexion");
 		exit(EXIT_FAILURE);
 	}
 	
@@ -184,7 +184,7 @@ void* extraer_de_buffer(t_buffer* unBuffer){
 	}
 
 	if(new_size < 0){
-		perror("\n[ERROR] buffer con tamaño negativo");
+		perror("\n[ERROR] buffer con tamanio negativo");
 		exit(EXIT_FAILURE);
 	}
 

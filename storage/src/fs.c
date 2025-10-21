@@ -103,13 +103,13 @@ bool modificar_archivo_fisico(int blockNumber, const char *data, size_t dataSize
 
     if (byteStart + length > BLOCK_SIZE)
     {
-        fprintf(stderr, "El rango especificado excede el tamaño del bloque: %zu > %d\n", byteStart + length, BLOCK_SIZE);
+        fprintf(stderr, "El rango especificado excede el tamanio del bloque: %zu > %d\n", byteStart + length, BLOCK_SIZE);
         return false;
     }
 
     if (dataSize != length)
     {
-        fprintf(stderr, "El tamaño de los datos no coincide con el rango especificado: %zu != %zu\n", dataSize, length);
+        fprintf(stderr, "El tamanio de los datos no coincide con el rango especificado: %zu != %zu\n", dataSize, length);
         return false;
     }
 
@@ -156,9 +156,9 @@ bool modificar_archivo_fisico(int blockNumber, const char *data, size_t dataSize
     return true;
 }
 
-bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagName, const char *hardlinkName)
+bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagName)
 {
-    if (!fileName || !tagName || !hardlinkName)
+    if (!fileName || !tagName)
         return false;
 
     char dirbase[PATH_MAX];
@@ -181,21 +181,13 @@ bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagN
         return false;
     }
 
-    // PUNTO_MONTAJE/files/<fileName>/<tagName>/<hardlinkName>.dat
-    snprintf(filepath, sizeof(filepath), "%s/%s.dat", dirdoc, hardlinkName); //corregir esto que no va
-
-    FILE *f = fopen(filepath, "wx");
-    if (!f)
-    {
-        if (errno == EEXIST)
-        {
-            // Ya existe, considerar éxito
-            return true;
-        }
-        perror("fopen");
+    // PUNTO_MONTAJE/files/<fileName>/<tagName>/
+    snprintf(filepath, sizeof(filepath), "%s/logical_blocks", dirdoc); 
+    
+    if(!crear_directorio_recursivo(filepath)){
+        log_error(storage_logger, "Error creando el directorio para el hardlink: %s", filepath);
         return false;
     }
-    fclose(f);
 
     // creacion de metadata
     char meta_path[PATH_MAX];

@@ -64,7 +64,7 @@ void crear_bitmap_y_mmapear(const char* path, int cant_bloques) {
         exit(EXIT_FAILURE);
     }
 
-    // Aseguramos que el archivo tenga el tamaño correcto
+    // Aseguramos que el archivo tenga el tamanio correcto
     ftruncate(fd, tamanio_bitmap);
 
     // Mapeamos el archivo en memoria

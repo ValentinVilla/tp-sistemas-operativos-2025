@@ -111,58 +111,84 @@ void atender_worker(void *arg)
         }
 
         case OP_CREATE_FILE:
+        {
+            uint32_t query_id = extraer_uint32_de_buffer(buffer);
             char *nombreFile = extraer_string_de_buffer(buffer);
             char *tagFile = extraer_string_de_buffer(buffer);
 
-            log_info(storage_logger, "Crear File:Tag %s:%s", nombreFile, tagFile);
+            if (existe_archivo(nombreFile, tagFile))
+            {
+                log_error(storage_logger, "##%d - Error: File:Tag %s:%s ya existe", query_id, nombreFile, tagFile);
+                usleep(RETARDO_OPERACION * 1000);
+                //enviar_respuesta(-1, socket_cliente, OP_CREATE_FILE);
+                free(nombreFile);
+                free(tagFile);
+                break;
+            }
+            if (!crear_archivo_en_files(query_id, nombreFile, tagFile))
+            {
+                log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
+                usleep(RETARDO_OPERACION * 1000);
 
-            /*
-             * 🔧 Crear un nuevo File:Tag
-             * Recibe: nombre del File y Tag inicial.
-             * Pasos:
-             * 1. Validar que no exista el File:Tag.
-             * 2. Crear el directorio correspondiente y metadata (estado WORK_IN_PROGRESS, sin bloques asignados).
-             * 3. Aplicar RETARDO_OPERACION antes de responder.
-             * 4. Responder OK o error (FILE_TAG_PREEXISTENTE, por ejemplo).
-             */
+                //enviar_respuesta(-1, socket_cliente, OP_CREATE_FILE); 
+                free(nombreFile);
+                free(tagFile);
+                break;
+            }
 
-            // Enviamos el OK
-            enviar_respuesta(200, socket_cliente, OP_CREATE_FILE);
+            usleep(RETARDO_OPERACION * 1000);
+
+            //enviar_respuesta(1, socket_cliente, OP_CREATE_FILE);
+
+            free(nombreFile);
+            free(tagFile);
             break;
+        }
 
         case OP_TRUNCATE_FILE:
+        {
+            uint32_t query_id = extraer_uint32_de_buffer(buffer);
+            char *nombreFile = extraer_string_de_buffer(buffer);
+            char *tagFile = extraer_string_de_buffer(buffer);
+            int nuevoTamanio = extraer_int_de_buffer(buffer);
+            
+            if(!truncar_file_tag(query_id, nombreFile, tagFile, nuevoTamanio)){
+                log_error(storage_logger, "##%d - Error al truncar File:Tag %s:%s", query_id, nombreFile, tagFile);
+                usleep(RETARDO_OPERACION * 1000);
 
-        log_info(storage_logger, "Truncate File:Tag %s:%s", nombreFile, tagFile);
-            /*
-             * ✂️ Truncado de archivo
-             * Recibe: File:Tag y nuevo tamaño.
-             * Pasos:
-             * 1. Validar existencia y estado (no COMMITED).
-             * 2. Si agranda: asignar nuevos bloques (físicos = 0 al inicio).
-             * 3. Si achica: liberar bloques y actualizar bitmap.
-             * 4. Aplicar RETARDO_OPERACION + RETARDO_ACCESO_BLOQUE por cada bloque modificado.
-             */
+                free(nombreFile);
+                free(tagFile);
+                break;
+            }
 
-            // Enviamos el OK
-            enviar_respuesta(200, socket_cliente, OP_TRUNCATE_FILE);
-
+            usleep(RETARDO_OPERACION * 1000);
+            free(nombreFile);
+            free(tagFile);
             break;
+        }
 
         case OP_TAG_FILE:
-            /*
-             * 🏷️ Crear nuevo Tag desde otro Tag existente
-             * Recibe: File, Tag origen, Tag destino.
-             * Pasos:
-             * 1. Validar existencia del Tag origen.
-             * 2. Copiar completamente el directorio y metadata.
-             * 3. Cambiar estado del nuevo Tag a WORK_IN_PROGRESS.
-             */
+        {
+            uint32_t query_id = extraer_uint32_de_buffer(buffer);
+            char *nombreFile = extraer_string_de_buffer(buffer);
+            char *tagOrigen = extraer_string_de_buffer(buffer);
+            char *tagDestino = extraer_string_de_buffer(buffer);
 
-            // Enviamos el OK
-            enviar_respuesta(200, socket_cliente, OP_TAG_FILE);
+            if(!tag_file(query_id, nombreFile, tagOrigen, tagDestino)){
+                log_error(storage_logger, "##%d - Error al crear Tag %s:%s", query_id, nombreFile, tagDestino);
+                usleep(RETARDO_OPERACION * 1000);
 
+                free(nombreFile);
+                free(tagOrigen);
+                free(tagDestino);
+                break;  
+                
+            } 
+            free(nombreFile);
+            free(tagOrigen);
+            free(tagDestino);
             break;
-
+        }
         case OP_COMMIT_TAG:
             /*
              * ✅ Confirmar un Tag

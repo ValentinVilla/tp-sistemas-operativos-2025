@@ -9,6 +9,7 @@
 #include <utils/utils.h>
 #include <commons/log.h>
 #include <commons/config.h>
+#include "fs.h"
 
 // GLOBALES
 extern t_log* storage_logger;
