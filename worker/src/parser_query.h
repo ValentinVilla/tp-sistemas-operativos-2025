@@ -25,7 +25,7 @@ typedef struct {
     char* file_tag;          // esto es File:Tag
     char* file_tag_destino;  // Para TAG
     int direccion_base;      // Para WRITE/READ
-    int tamaño;              // Para TRUNCATE/READ
+    int tamanio;              // Para TRUNCATE/READ
     char* contenido;         // Para WRITE
 } instruccion_t;
 

@@ -12,7 +12,7 @@ void inicializar_filesystem(char* fresh_start) {
     } else {
         log_info(storage_logger, "FRESH_START=FALSE - Manteniendo contenido preexistente.");
     }
-    free(fresh_start);
+    
 }
 
 void limpiar_directorio(const char* path) {
@@ -64,7 +64,7 @@ void crear_bitmap_y_mmapear(const char* path, int cant_bloques) {
         exit(EXIT_FAILURE);
     }
 
-    // Aseguramos que el archivo tenga el tamaño correcto
+    // Aseguramos que el archivo tenga el tamanio correcto
     ftruncate(fd, tamanio_bitmap);
 
     // Mapeamos el archivo en memoria

@@ -374,12 +374,14 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         char *nombreFile = strtok(file_tag_copy, ":"); // esto lo que ahce es separar el string en dos partes
         char *tagFile = strtok(NULL, ":");
 
+        add_uint32_to_buffer(buffer, query_id);
         add_string_to_buffer(buffer, nombreFile);
         add_string_to_buffer(buffer, tagFile);
 
         t_paquete *paquete = crear_paquete(OP_CREATE_FILE, buffer);
 
         enviar_paquete(paquete, socket_storage);
+        
 
         free(file_tag_copy);
         free(buffer);
@@ -389,7 +391,7 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
     case INST_TRUNCATE:
         log_info(worker_logger, "Query %d: Ejecutando TRUNCATE %s %d",
-                 query_id, inst->file_tag, inst->tamaño);
+                 query_id, inst->file_tag, inst->tamanio);
 
         t_buffer *buffer_truncate = crear_buffer();
 
@@ -397,9 +399,10 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         char *nombreFile_trunc = strtok(file_tag_copy_trunc, ":");
         char *tagFile_trunc = strtok(NULL, ":");
 
+        add_uint32_to_buffer(buffer_truncate, query_id); // query_id
         add_string_to_buffer(buffer_truncate, nombreFile_trunc); // "MATERIAS"
         add_string_to_buffer(buffer_truncate, tagFile_trunc);    // "BASE"
-        add_int_to_buffer(buffer_truncate, inst->tamaño);        // 256
+        add_int_to_buffer(buffer_truncate, inst->tamanio);        // 256
 
         t_paquete *paquete_truncate = crear_paquete(OP_TRUNCATE_FILE, buffer_truncate);
         enviar_paquete(paquete_truncate, socket_storage);
@@ -421,10 +424,10 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
     case INST_READ:
         log_info(worker_logger, "Query %d: Ejecutando READ %s %d %d",
-                 query_id, inst->file_tag, inst->direccion_base, inst->tamaño);
+                 query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
 
         //leemos
-        char* contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamaño);
+        char* contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
 
         if (!contenido_leido) {
             log_error(worker_logger, "Query %d: Error al leer de memoria", query_id);
@@ -459,12 +462,12 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         char *nombreFile_origen = strtok(file_tag_copy_origen, ":");
         char *tagFile_origen = strtok(NULL, ":");
 
-        char *nombreFile_destino = strtok(file_tag_copy_destino, ":");
-        char *tagFile_destino = strtok(NULL, ":");
+        strtok(file_tag_copy_destino, ":"); 
+        char *tagFile_destino = strtok(NULL, ":"); 
 
+        add_uint32_to_buffer(buffer_tag, query_id);       
         add_string_to_buffer(buffer_tag, nombreFile_origen);
         add_string_to_buffer(buffer_tag, tagFile_origen);
-        add_string_to_buffer(buffer_tag, nombreFile_destino);
         add_string_to_buffer(buffer_tag, tagFile_destino);
 
         t_paquete *paquete_tag = crear_paquete(OP_TAG_FILE, buffer_tag);

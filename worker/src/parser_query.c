@@ -66,7 +66,7 @@ instruccion_t parsear_instruccion(char* linea) {
         token = strtok(NULL, " "); //continua desde donde quedo, puntero al primer parametro
         if (token) inst.file_tag = strdup(token);
         token = strtok(NULL, " ");//continua desde donde quedo, puntero al segundo parametro
-        if (token) inst.tamaño = atoi(token);
+        if (token) inst.tamanio = atoi(token);
     }
     else if (strcmp(token, "WRITE") == 0) {
         inst.tipo = INST_WRITE;
@@ -84,7 +84,7 @@ instruccion_t parsear_instruccion(char* linea) {
         token = strtok(NULL, " ");
         if (token) inst.direccion_base = atoi(token);
         token = strtok(NULL, " ");
-        if (token) inst.tamaño = atoi(token);
+        if (token) inst.tamanio = atoi(token);
     }
     else if (strcmp(token, "TAG") == 0) {
         inst.tipo = INST_TAG;

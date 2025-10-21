@@ -9,6 +9,7 @@
         "time.h": "c",
         "fs_init.h": "c",
         "bitarray.h": "c",
-        "stdlib.h": "c"
+        "stdlib.h": "c",
+        "config.h": "c"
     }
 }
