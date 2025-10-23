@@ -45,8 +45,8 @@ void listar_archivos_y_tags()
 bool existe_archivo(char *file, char *tag)
 {
     char path[PATH_MAX];
-    snprintf(path, sizeof(path), "/storage/files/%s/%s", PUNTO_MONTAJE, file, tag);
-    printf("Verificando existencia del archivo en la ruta: %s\n", path); // Agregado para depuración
+    snprintf(path, sizeof(path), "%s/files/%s/%s", PUNTO_MONTAJE, file, tag);
+
     if (access(path, F_OK) == 0)
     {
         return true;
@@ -159,7 +159,20 @@ bool modificar_archivo_fisico(int blockNumber, const char *data, size_t dataSize
 bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagName)
 {
     if (!fileName || !tagName)
+    {
+        log_error(storage_logger, "##%d - Error: fileName o tagName es NULL", query_id);
         return false;
+    }
+
+    // Validar si el File:Tag ya existe
+    char path_tag[PATH_MAX];
+    snprintf(path_tag, sizeof(path_tag), "%s/files/%s/%s", PUNTO_MONTAJE, fileName, tagName);
+
+    if (access(path_tag, F_OK) == 0)
+    {
+        log_error(storage_logger, "##%d - Error: File:Tag %s:%s ya existe", query_id, fileName, tagName);
+        return false;
+    }
 
     char dirbase[PATH_MAX];
     char dirdoc[PATH_MAX];
@@ -169,7 +182,7 @@ bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagN
     snprintf(dirbase, sizeof(dirbase), "%s/files/%s", PUNTO_MONTAJE, fileName);
     if (!crear_directorio_recursivo(dirbase))
     {
-        fprintf(stderr, "Error creando directorio %s\n", dirbase);
+        log_error(storage_logger, "##%d - Error creando directorio %s", query_id, dirbase);
         return false;
     }
 
@@ -177,15 +190,16 @@ bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagN
     snprintf(dirdoc, sizeof(dirdoc), "%s/%s", dirbase, tagName);
     if (!crear_directorio_recursivo(dirdoc))
     {
-        fprintf(stderr, "Error creando directorio %s\n", dirdoc);
+        log_error(storage_logger, "##%d - Error creando directorio %s", query_id, dirdoc);
         return false;
     }
 
-    // PUNTO_MONTAJE/files/<fileName>/<tagName>/
-    snprintf(filepath, sizeof(filepath), "%s/logical_blocks", dirdoc); 
-    
-    if(!crear_directorio_recursivo(filepath)){
-        log_error(storage_logger, "Error creando el directorio para el hardlink: %s", filepath);
+    // PUNTO_MONTAJE/files/<fileName>/<tagName>/logical_blocks
+    snprintf(filepath, sizeof(filepath), "%s/logical_blocks", dirdoc);
+
+    if(!crear_directorio_recursivo(filepath))
+    {
+        log_error(storage_logger, "##%d - Error creando el directorio logical_blocks: %s", query_id, filepath);
         return false;
     }
 
@@ -196,7 +210,7 @@ bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagN
     FILE *meta = fopen(meta_path, "w");
     if (!meta)
     {
-        perror("fopen metadata");
+        log_error(storage_logger, "##%d - Error creando metadata: %s", query_id, meta_path);
         return false;
     }
     fprintf(meta, "TAMANIO=0\n");
@@ -205,7 +219,6 @@ bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagN
     fclose(meta);
 
     log_info(storage_logger, "##%d - File Creado %s:%s", query_id, fileName, tagName);
-
 
     return true;
 }

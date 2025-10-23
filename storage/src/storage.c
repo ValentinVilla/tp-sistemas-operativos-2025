@@ -105,7 +105,6 @@ void atender_worker(void *arg)
             int worker_id = extraer_int_de_buffer(buffer);
             log_info(storage_logger, "Handshake recibido de Worker ID=%d", worker_id);
 
-            // Responder con BLOCK_SIZE
             enviar_respuesta(BLOCK_SIZE, socket_cliente, HANDSHAKE_WORKER);
             break;
         }
@@ -116,28 +115,18 @@ void atender_worker(void *arg)
             char *nombreFile = extraer_string_de_buffer(buffer);
             char *tagFile = extraer_string_de_buffer(buffer);
 
-            if (existe_archivo(nombreFile, tagFile))
+        
+            if (!crear_archivo_en_files(query_id, nombreFile, tagFile))
             {
-                log_error(storage_logger, "##%d - Error: File:Tag %s:%s ya existe", query_id, nombreFile, tagFile);
+                log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
                 usleep(RETARDO_OPERACION * 1000);
                 //enviar_respuesta(-1, socket_cliente, OP_CREATE_FILE);
                 free(nombreFile);
                 free(tagFile);
                 break;
             }
-            if (!crear_archivo_en_files(query_id, nombreFile, tagFile))
-            {
-                log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
-                usleep(RETARDO_OPERACION * 1000);
-
-                //enviar_respuesta(-1, socket_cliente, OP_CREATE_FILE); 
-                free(nombreFile);
-                free(tagFile);
-                break;
-            }
 
             usleep(RETARDO_OPERACION * 1000);
-
             //enviar_respuesta(1, socket_cliente, OP_CREATE_FILE);
 
             free(nombreFile);
