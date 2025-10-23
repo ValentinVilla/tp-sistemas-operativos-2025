@@ -115,17 +115,19 @@ void atender_worker(void *arg)
             char *nombreFile = extraer_string_de_buffer(buffer);
             char *tagFile = extraer_string_de_buffer(buffer);
 
-        
+            usleep(RETARDO_OPERACION * 1000);
+
             if (!crear_archivo_en_files(query_id, nombreFile, tagFile))
             {
-                log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
-                usleep(RETARDO_OPERACION * 1000);
+                //log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
+                enviar_respuesta(-1, socket_cliente, OP_CREATE_FILE);
                 free(nombreFile);
                 free(tagFile);
                 break;
             }
 
-            usleep(RETARDO_OPERACION * 1000);
+            enviar_respuesta(0, socket_cliente, OP_CREATE_FILE);
+
             free(nombreFile);
             free(tagFile);
             break;
@@ -137,17 +139,20 @@ void atender_worker(void *arg)
             char *nombreFile = extraer_string_de_buffer(buffer);
             char *tagFile = extraer_string_de_buffer(buffer);
             int nuevoTamanio = extraer_int_de_buffer(buffer);
-            
-            if(!truncar_file_tag(query_id, nombreFile, tagFile, nuevoTamanio)){
-                log_error(storage_logger, "##%d - Error al truncar File:Tag %s:%s", query_id, nombreFile, tagFile);
-                usleep(RETARDO_OPERACION * 1000);
 
+            usleep(RETARDO_OPERACION * 1000);
+
+            if (!truncar_file_tag(query_id, nombreFile, tagFile, nuevoTamanio))
+            {
+                log_error(storage_logger, "##%d - Error al truncar File:Tag %s:%s", query_id, nombreFile, tagFile);
+                enviar_respuesta(-1, socket_cliente, OP_TRUNCATE_FILE);
                 free(nombreFile);
                 free(tagFile);
                 break;
             }
 
-            usleep(RETARDO_OPERACION * 1000);
+            enviar_respuesta(0, socket_cliente, OP_TRUNCATE_FILE);
+
             free(nombreFile);
             free(tagFile);
             break;
@@ -160,16 +165,20 @@ void atender_worker(void *arg)
             char *tagOrigen = extraer_string_de_buffer(buffer);
             char *tagDestino = extraer_string_de_buffer(buffer);
 
-            if(!tag_file(query_id, nombreFile, tagOrigen, tagDestino)){
-                log_error(storage_logger, "##%d - Error al crear Tag %s:%s", query_id, nombreFile, tagDestino);
-                usleep(RETARDO_OPERACION * 1000);
+            usleep(RETARDO_OPERACION * 1000);
 
+            if (!tag_file(query_id, nombreFile, tagOrigen, tagDestino))
+            {
+                log_error(storage_logger, "##%d - Error al crear Tag %s:%s", query_id, nombreFile, tagDestino);
+                enviar_respuesta(-1, socket_cliente, OP_TAG_FILE);
                 free(nombreFile);
                 free(tagOrigen);
                 free(tagDestino);
-                break;  
-                
-            } 
+                break;
+            }
+
+            enviar_respuesta(0, socket_cliente, OP_TAG_FILE);
+
             free(nombreFile);
             free(tagOrigen);
             free(tagDestino);

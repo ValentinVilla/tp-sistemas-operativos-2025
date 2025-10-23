@@ -96,6 +96,64 @@ void conectar_al_storage()
     free(buffer_resp);
 }
 
+
+void finalizar_query_con_error(uint32_t query_id, const char* mensaje_error)
+{
+    log_error(worker_logger, "Query %d: Finalizando con ERROR - %s", query_id, mensaje_error);
+
+
+    t_buffer *buffer_error = crear_buffer();
+    add_uint32_to_buffer(buffer_error, query_id);
+    add_string_to_buffer(buffer_error, (char*)mensaje_error);
+
+    t_paquete *paquete_error = crear_paquete(QUERY_TERMINADA, buffer_error);
+    enviar_paquete(paquete_error, socket_master);
+
+    free(buffer_error);
+    free(paquete_error);
+
+    // Marcar como no ejecutando para detener el loop
+    pthread_mutex_lock(&mx_ejecucion);
+    ejecutando_query = false;
+    pthread_mutex_unlock(&mx_ejecucion);
+}
+
+bool recibir_respuesta_storage(uint32_t query_id, op_code operacion_esperada)
+{
+    op_code codigo_resp;
+    if (recv(socket_storage, &codigo_resp, sizeof(op_code), MSG_WAITALL) <= 0)
+    {
+        log_error(worker_logger, "Query %d: Error recibiendo op_code de respuesta del Storage", query_id);
+        return false;
+    }
+
+    if (codigo_resp != operacion_esperada)
+    {
+        log_error(worker_logger, "Query %d: Respuesta inesperada del Storage. Esperaba %d, recibió %d",
+                  query_id, operacion_esperada, codigo_resp);
+        return false;
+    }
+
+
+    t_buffer *buffer_resp = recv_buffer(socket_storage);
+    if (!buffer_resp)
+    {
+        log_error(worker_logger, "Query %d: Error al recibir buffer de respuesta del Storage", query_id);
+        return false;
+    }
+
+    int resultado = extraer_int_de_buffer(buffer_resp);
+    free(buffer_resp);
+
+    if (resultado != 0)
+    {
+      log_error(worker_logger, "Query %d: Operación falló en Storage. Código de error: %d", query_id, resultado);
+        return false;
+    }
+
+    return true;
+}
+
 void conectar_al_master()
 {
     socket_master = crear_conexion(worker_logger, "Worker", IP_MASTER, PUERTO_MASTER);
@@ -119,7 +177,6 @@ void conectar_al_master()
     free(buffer);
     free(paquete);
 }
-
 void procesar_mensajes_master()
 {
     op_code mensaje;
@@ -297,6 +354,17 @@ void ejecutar_query(void *arg)
         // Ejecutar instrucción
         ejecutar_instruccion(&inst, query_id);
 
+        // Verificar si la query sigue ejecutando (puede haber sido cancelada por error)
+        pthread_mutex_lock(&mx_ejecucion);
+        if (!ejecutando_query)
+        {
+            pthread_mutex_unlock(&mx_ejecucion);
+            liberar_instruccion(&inst);
+            sigue_ejecutando = false;
+            break;
+        }
+        pthread_mutex_unlock(&mx_ejecucion);
+
         log_info(worker_logger, "## Query %d: - Instrucción realizada: %s",
                  query_id, lineas[i]);
 
@@ -381,7 +449,22 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         t_paquete *paquete = crear_paquete(OP_CREATE_FILE, buffer);
 
         enviar_paquete(paquete, socket_storage);
+
         
+        if (!recibir_respuesta_storage(query_id, OP_CREATE_FILE))
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en operación CREATE para %s", inst->file_tag);
+            finalizar_query_con_error(query_id, mensaje_error);
+
+            free(file_tag_copy);
+            free(buffer);
+            free(paquete);
+            break;
+        }
+
+        log_info(worker_logger, "Query %d: CREATE exitoso para %s", query_id, inst->file_tag);
 
         free(file_tag_copy);
         free(buffer);
@@ -406,6 +489,22 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
         t_paquete *paquete_truncate = crear_paquete(OP_TRUNCATE_FILE, buffer_truncate);
         enviar_paquete(paquete_truncate, socket_storage);
+
+        if (!recibir_respuesta_storage(query_id, OP_TRUNCATE_FILE))
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en operación TRUNCATE para %s", inst->file_tag);
+            finalizar_query_con_error(query_id, mensaje_error);
+
+            free(file_tag_copy_trunc);
+            free(buffer_truncate);
+            free(paquete_truncate);
+            break;
+        }
+
+        log_info(worker_logger, "Query %d: TRUNCATE exitoso para %s con tamaño %d",
+                 query_id, inst->file_tag, inst->tamanio);
 
         free(file_tag_copy_trunc);
         free(buffer_truncate);
@@ -462,16 +561,50 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         char *nombreFile_origen = strtok(file_tag_copy_origen, ":");
         char *tagFile_origen = strtok(NULL, ":");
 
-        strtok(file_tag_copy_destino, ":"); 
-        char *tagFile_destino = strtok(NULL, ":"); 
+        char *nombreFile_destino = strtok(file_tag_copy_destino, ":");
+        char *tagFile_destino = strtok(NULL, ":");
 
-        add_uint32_to_buffer(buffer_tag, query_id);       
+        // Validar que el File origen y destino sean el mismo
+        if (strcmp(nombreFile_origen, nombreFile_destino) != 0)
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en TAG: No se puede copiar entre Files diferentes (%s -> %s)",
+                     nombreFile_origen, nombreFile_destino);
+            log_error(worker_logger, "Query %d: %s", query_id, mensaje_error);
+            finalizar_query_con_error(query_id, mensaje_error);
+
+            free(file_tag_copy_origen);
+            free(file_tag_copy_destino);
+            break;
+        }
+
+        add_uint32_to_buffer(buffer_tag, query_id);
         add_string_to_buffer(buffer_tag, nombreFile_origen);
         add_string_to_buffer(buffer_tag, tagFile_origen);
         add_string_to_buffer(buffer_tag, tagFile_destino);
 
         t_paquete *paquete_tag = crear_paquete(OP_TAG_FILE, buffer_tag);
         enviar_paquete(paquete_tag, socket_storage);
+
+        // Esperar respuesta del Storage
+        if (!recibir_respuesta_storage(query_id, OP_TAG_FILE))
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en operación TAG de %s a %s",
+                     inst->file_tag, inst->file_tag_destino);
+            finalizar_query_con_error(query_id, mensaje_error);
+
+            free(file_tag_copy_origen);
+            free(file_tag_copy_destino);
+            free(buffer_tag);
+            free(paquete_tag);
+            break;
+        }
+
+        log_info(worker_logger, "Query %d: TAG exitoso %s -> %s",
+                 query_id, inst->file_tag, inst->file_tag_destino);
 
         free(file_tag_copy_origen);
         free(file_tag_copy_destino);

@@ -421,6 +421,56 @@ bool tag_file(int query_id, const char *fileName, const char *tagOrigen, const c
     fprintf(meta_destino, "ESTADO=WORK_IN_PROGRESS\n");
     fclose(meta_destino);
 
+    // Crear directorio logical_blocks en el Tag destino
+    char path_logical_destino[PATH_MAX];
+    snprintf(path_logical_destino, sizeof(path_logical_destino), "%s/logical_blocks", path_destino);
+
+    if (mkdir(path_logical_destino, 0777) == -1)
+    {
+        log_error(storage_logger, "Error creando directorio logical_blocks: %s", strerror(errno));
+        return false;
+    }
+
+    // Copiar todos los hard links del directorio logical_blocks origen
+    char path_logical_origen[PATH_MAX];
+    snprintf(path_logical_origen, sizeof(path_logical_origen), "%s/logical_blocks", path_origen);
+
+    DIR *dir = opendir(path_logical_origen);
+    if (!dir)
+    {
+        log_error(storage_logger, "Error abriendo directorio logical_blocks origen: %s", strerror(errno));
+        return false;
+    }
+
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL)
+    {
+        // Ignorar . y ..
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        // Path del archivo origen (hard link existente)
+        char archivo_origen[PATH_MAX];
+        snprintf(archivo_origen, sizeof(archivo_origen), "%s/%s", path_logical_origen, entry->d_name);
+
+        // Path del archivo destino (nuevo hard link)
+        char archivo_destino[PATH_MAX];
+        snprintf(archivo_destino, sizeof(archivo_destino), "%s/%s", path_logical_destino, entry->d_name);
+
+        // Crear hard link (link() apunta al mismo inodo)
+        if (link(archivo_origen, archivo_destino) == -1)
+        {
+            log_error(storage_logger, "Error creando hard link %s -> %s: %s",
+                      archivo_destino, archivo_origen, strerror(errno));
+            closedir(dir);
+            return false;
+        }
+
+        log_trace(storage_logger, "Hard link creado: %s", archivo_destino);
+    }
+
+    closedir(dir);
+
     log_info(storage_logger, "##%d - Tag creado %s:%s", query_id, fileName, tagDestino);
     return true;
 }

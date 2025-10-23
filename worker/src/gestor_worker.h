@@ -57,5 +57,7 @@ void conectar_al_storage();
 void procesar_mensajes_master();
 void ejecutar_query(void* arg);
 void ejecutar_instruccion(instruccion_t* inst, uint32_t query_id);
+bool recibir_respuesta_storage(uint32_t query_id, op_code operacion_esperada);
+void finalizar_query_con_error(uint32_t query_id, const char* mensaje_error);
 
 #endif

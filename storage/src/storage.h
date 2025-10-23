@@ -48,5 +48,6 @@ void iniciar_storage(char* archivo_config);
 void iniciar_config(char* ruta);
 void esperar_conexiones();
 void atender_worker(void* arg);
+void enviar_respuesta(int respuesta, int socket_cliente, int tipo_operacion);
 
 #endif

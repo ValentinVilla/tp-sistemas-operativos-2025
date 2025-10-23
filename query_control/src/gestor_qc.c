@@ -91,8 +91,13 @@ void procesar_mensajes_master() {
                 
                 uint32_t query_id = extraer_uint32_de_buffer(buffer);
                 char* resultado = extraer_string_de_buffer(buffer);
-                
-                log_info(qc_logger, "## Query Finalizada - Ejecutada exitosamente");
+
+              
+                if (strstr(resultado, "Error") != NULL) {
+                    log_info(qc_logger, "## Query Finalizada - Finalizada con ERROR");
+                } else {
+                    log_info(qc_logger, "## Query Finalizada - Ejecutada exitosamente");
+                }
                 log_info(qc_logger, "Resultado: %s", resultado);
                 
                 free(resultado);
