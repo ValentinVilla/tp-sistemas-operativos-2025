@@ -30,6 +30,8 @@ void limpiar_directorio(const char* path);
 void crear_estructura_inicial();
 void crear_initial_file();
 
+bool cargar_bitmap(char* path_bitmap, int cant_bloques, t_log* storage_logger);
+
 // Funciones de creación de archivos/bloques
 bool crear_bloque_fisico(const char* blockname);
 

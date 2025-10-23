@@ -10,6 +10,9 @@
         "fs_init.h": "c",
         "bitarray.h": "c",
         "stdlib.h": "c",
-        "config.h": "c"
+        "config.h": "c",
+        "unistd.h": "c",
+        "stat.h": "c",
+        "dirent.h": "c"
     }
 }

@@ -1,5 +1,11 @@
 #include "fs_init.h"
 
+t_bitarray* g_bitmap;
+void* g_bitmap_mem;
+int g_bitmap_fd;
+int g_tamanio_bitmap;
+pthread_mutex_t g_bitmap_mutex;
+
 void inicializar_filesystem(char* fresh_start) {
     if (strcmp(fresh_start, "TRUE") == 0) {
         log_info(storage_logger, "FRESH_START=TRUE - Limpiando y creando estructura inicial del File System.");
@@ -11,8 +17,48 @@ void inicializar_filesystem(char* fresh_start) {
         log_info(storage_logger, "File System inicializado correctamente.");
     } else {
         log_info(storage_logger, "FRESH_START=FALSE - Manteniendo contenido preexistente.");
+
+        char* path_bitmap[512];
+        snprintf(path_bitmap, sizeof(path_bitmap), "%s/bitmap.bin", PUNTO_MONTAJE);
+
+        int cant_bloques = FS_SIZE / BLOCK_SIZE;
+
+        if (!cargar_bitmap(path_bitmap, cant_bloques, storage_logger)) {
+            log_error(storage_logger, "Error al cargar bitmap existente");
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
+bool cargar_bitmap(char* path_bitmap, int cant_bloques, t_log* storage_logger){
+
+    g_tamanio_bitmap = (cant_bloques + 7) / 8;
+
+    g_bitmap_fd = open(path_bitmap, O_RDWR, S_IRUSR | S_IWUSR);
+    if (g_bitmap_fd == -1) {
+        log_error(storage_logger, "No se pudo abrir el archivo bitmap.bin existente");
+        return false;
+    }
+
+    g_bitmap_mem = mmap(NULL, g_tamanio_bitmap, PROT_READ | PROT_WRITE, MAP_SHARED, g_bitmap_fd, 0);
+    if (g_bitmap_mem == MAP_FAILED) {
+        log_error(storage_logger, "Error en mmap del bitmap existente");
+        close(g_bitmap_fd);
+        return false;
     }
     
+    g_bitmap = bitarray_create_with_mode(g_bitmap_mem, g_tamanio_bitmap, LSB_FIRST);
+
+    if (!g_bitmap) {
+        log_error(storage_logger, "Error al crear bitarray desde archivo existente");
+        munmap(g_bitmap_mem, g_tamanio_bitmap);
+        close(g_bitmap_fd);
+        return false;
+    }
+
+    log_info(storage_logger, "Bitmap existente cargado correctamente");
+    close(g_bitmap_fd);
+    return true;
 }
 
 void limpiar_directorio(const char* path) {
@@ -56,43 +102,43 @@ void crear_directorio_si_no_existe(const char* path) {
 }
 
 void crear_bitmap_y_mmapear(const char* path, int cant_bloques) {
-    int tamanio_bitmap = (cant_bloques + 7) / 8;
+    g_tamanio_bitmap = (cant_bloques + 7) / 8;
 
-    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
-    if (fd == -1) {
+    g_bitmap_fd = open(path, O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    if (g_bitmap_fd == -1) {
         log_error(storage_logger, "No se pudo crear el archivo bitmap.bin");
         exit(EXIT_FAILURE);
     }
 
     // Aseguramos que el archivo tenga el tamanio correcto
-    ftruncate(fd, tamanio_bitmap);
+    ftruncate(g_bitmap_fd, g_tamanio_bitmap);
 
     // Mapeamos el archivo en memoria
-    void* bitmap_mem = mmap(NULL, tamanio_bitmap, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (bitmap_mem == MAP_FAILED) {
+    void* g_g_bitmap_mem = mmap(NULL, g_tamanio_bitmap, PROT_READ | PROT_WRITE, MAP_SHARED, g_bitmap_fd, 0);
+    if (g_g_bitmap_mem == MAP_FAILED) {
         log_error(storage_logger, "Error en mmap del bitmap");
-        close(fd);
+        close(g_bitmap_fd);
         exit(EXIT_FAILURE);
     }
 
     // Creamos el bitarray de commons a partir del mmap
-    t_bitarray* bitmap = bitarray_create_with_mode(bitmap_mem, tamanio_bitmap, LSB_FIRST);
+    g_bitmap = bitarray_create_with_mode(g_g_bitmap_mem, g_tamanio_bitmap, LSB_FIRST);
 
     // Inicializamos todos los bits en 0
     for (int i = 0; i < cant_bloques; i++) {
-        bitarray_clean_bit(bitmap, i);
+        bitarray_clean_bit(g_bitmap, i);
     }
 
     // Marcamos el bloque 0 como ocupado (ya que se usa para initial_file:BASE)
-    bitarray_set_bit(bitmap, 0);
-
+    bitarray_set_bit(g_bitmap, 0);
+    
     // Sincronizamos cambios al archivo
-    msync(bitmap_mem, tamanio_bitmap, MS_SYNC);
+    msync(g_g_bitmap_mem, g_tamanio_bitmap, MS_SYNC);
 
     // Desmapeamos
-    munmap(bitmap_mem, tamanio_bitmap);
-    close(fd);
-
+    munmap(g_g_bitmap_mem, g_tamanio_bitmap);
+    close(g_bitmap_fd);
+    
     log_info(storage_logger, "Bitmap creado y bloque 0 reservado correctamente");
 }
 
@@ -117,7 +163,7 @@ void crear_estructura_inicial() {
     FILE* hash = fopen(path_hash, "w");         // el fopen con "w" lo que hace es crear y abrir el archivo en modo escritura de texto
     fclose(hash);
 
-    // Crear bloques físicos
+    // Crear bloques fisicos
     for (int i = 0; i < cant_bloques; i++) {
         char block_path[512];
         snprintf(block_path, sizeof(block_path), "%s/block%04d.dat", path_phys, i);

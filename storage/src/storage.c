@@ -120,15 +120,12 @@ void atender_worker(void *arg)
             {
                 log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
                 usleep(RETARDO_OPERACION * 1000);
-                //enviar_respuesta(-1, socket_cliente, OP_CREATE_FILE);
                 free(nombreFile);
                 free(tagFile);
                 break;
             }
 
             usleep(RETARDO_OPERACION * 1000);
-            //enviar_respuesta(1, socket_cliente, OP_CREATE_FILE);
-
             free(nombreFile);
             free(tagFile);
             break;

@@ -9,6 +9,7 @@
 #include <utils/utils.h>
 #include <commons/log.h>
 #include <commons/config.h>
+#include <commons/bitarray.h>
 #include "fs.h"
 
 // GLOBALES
@@ -26,6 +27,14 @@ extern char* PUNTO_MONTAJE;
 extern int FS_SIZE;
 extern int RETARDO_OPERACION;
 extern int RETARDO_ACCESO_BLOQUE;
+
+// BITMAP
+extern t_bitarray* g_bitmap;
+extern void* g_g_bitmap_mem;
+extern int g_bitmap_fd;
+extern int g_tamanio_bitmap;
+extern pthread_mutex_t g_bitmap_mutex;
+
 
 //ESTRUCTURAS
 typedef struct {

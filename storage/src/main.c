@@ -31,7 +31,6 @@ int main(int argc, char* argv[]) {
     
     char* fresh_start = config_get_string_value(storage_config, "FRESH_START");
     inicializar_filesystem(fresh_start);
-    
     //const char *fileName = "Archivo1";
     //const char *tagName = "Tag1";
     //const char *hardlinkName = "Hard1";
