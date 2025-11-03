@@ -197,7 +197,7 @@ bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagN
     // PUNTO_MONTAJE/files/<fileName>/<tagName>/logical_blocks
     snprintf(filepath, sizeof(filepath), "%s/logical_blocks", dirdoc);
 
-    if(!crear_directorio_recursivo(filepath))
+    if (!crear_directorio_recursivo(filepath))
     {
         log_error(storage_logger, "##%d - Error creando el directorio logical_blocks: %s", query_id, filepath);
         return false;
@@ -266,7 +266,7 @@ bool truncar_file_tag(int query_id, const char *fileName, const char *tagName, i
              "%s/files/%s/%s/logical_blocks", PUNTO_MONTAJE, fileName, tagName);
 
     // Crear la carpeta si no existe (no pasa nada si ya existe)
-    if (mkdir(path_logical, 0777) == -1 && errno != EEXIST)
+    if (mkdir(path_logical, 0777) == -1 && errno != EEXIST) // cambiar por crear directorio recursivo(?
     {
         log_error(storage_logger, "No se pudo crear el directorio %s", path_logical);
         config_destroy(meta);
@@ -284,7 +284,7 @@ bool truncar_file_tag(int query_id, const char *fileName, const char *tagName, i
             snprintf(path_logico, sizeof(path_logico), "%s/%06d.dat", path_logical, i);
             snprintf(path_fisico, sizeof(path_fisico), "%s/physical_blocks/block0000.dat", PUNTO_MONTAJE); // Todos apuntan a físico 0
 
-            if (link(path_fisico, path_logico) == -1) // ESTA ASI HASTA IMPLEMENTAR BITMAP
+            if (link(path_fisico, path_logico) == -1)
             {
                 log_error(storage_logger, "Error creando hard link %s → %s: %s",
                           path_fisico, path_logico, strerror(errno));
@@ -308,6 +308,8 @@ bool truncar_file_tag(int query_id, const char *fileName, const char *tagName, i
             else
                 log_error(storage_logger, "Error al eliminar bloque logico %06d: %s", i, strerror(errno));
         }
+
+        // FALTA IMPLEMENTAR LA LOGICA DEL BITMAP
     }
 
     // actualizar el metadata
@@ -425,7 +427,7 @@ bool tag_file(int query_id, const char *fileName, const char *tagOrigen, const c
     char path_logical_destino[PATH_MAX];
     snprintf(path_logical_destino, sizeof(path_logical_destino), "%s/logical_blocks", path_destino);
 
-    if (mkdir(path_logical_destino, 0777) == -1)
+    if (mkdir(path_logical_destino, 0777) == -1) // usar crear direc recur(?
     {
         log_error(storage_logger, "Error creando directorio logical_blocks: %s", strerror(errno));
         return false;
@@ -472,5 +474,229 @@ bool tag_file(int query_id, const char *fileName, const char *tagOrigen, const c
     closedir(dir);
 
     log_info(storage_logger, "##%d - Tag creado %s:%s", query_id, fileName, tagDestino);
+    return true;
+}
+
+// funcion para calcular hash
+char *calcular_hash_bloque(const char *path_bloque)
+{
+    FILE *archivo = fopen(path_bloque, "rb");
+    if (!archivo)
+    {
+        log_error(storage_logger, "No se pudo abrir el bloque para calcular hash: %s", path_bloque);
+        return NULL;
+    }
+
+    // determinamos el tamaño del archivo
+    fseek(archivo, 0, SEEK_END);
+    long tamanio = ftell(archivo);
+    rewind(archivo);
+
+    // leemos el contenido completo
+    void *buffer = malloc(tamanio);
+    fread(buffer, 1, tamanio, archivo);
+    fclose(archivo);
+
+    // calcular hash
+    char *hash = crypto_md5(buffer, tamanio);
+   
+    
+
+    free(buffer);
+    return hash; // luego hay que liberarlo
+}
+
+bool commit_tag(int query_id, const char *fileName, const char *tagName)
+{
+    char path_tag[PATH_MAX];
+    snprintf(path_tag, sizeof(path_tag), "%s/files/%s/%s", PUNTO_MONTAJE, fileName, tagName);
+
+    // verificamos que exista el tag
+    if (access(path_tag, F_OK) != 0)
+    {
+        log_error(storage_logger, "El tag de origen no existe: %s", path_tag);
+        return false;
+    }
+
+    // extraemos y verificamos el estado en metadata
+    char path_meta[PATH_MAX];
+    snprintf(path_meta, sizeof(path_meta), "%s/files/%s/%s/metadata.config", PUNTO_MONTAJE, fileName, tagName);
+
+    t_config *meta = config_create(path_meta);
+    if (!meta)
+    {
+        log_error(storage_logger, "No se pudo abrir el metadata: %s", path_meta);
+        return false;
+    }
+
+    char *estado_tag = config_get_string_value(meta, "ESTADO");
+
+    // verificar que exista el estado
+    if (!estado_tag)
+    {
+        log_error(storage_logger, "Metadata del tag %s no contiene el campo ESTADO", tagName);
+        config_destroy(meta);
+        return false;
+    }
+
+    // verificamos el estado
+    if (strcmp(estado_tag, "COMMITED") == 0)
+    {
+        log_info(storage_logger, "El tag %s ya estaba en estado COMMITED", tagName);
+        config_destroy(meta);
+        return true;
+    }
+
+    // verificar que existan bloques logicos
+    char **logical_blocks = config_get_array_value(meta, "BLOCKS");
+    if (!logical_blocks)
+    {
+        log_error(storage_logger, "Metadata del tag %s no contiene el campo BLOCKS", tagName);
+        config_destroy(meta);
+        return false;
+    }
+
+    t_list *lista_hashes = list_create();
+
+    // meto los hashes de los bloques a una lista
+
+    for (int i = 0; logical_blocks[i] != NULL; i++)
+    {
+        char path_logico[PATH_MAX];
+        snprintf(path_logico, sizeof(path_logico), "%s/files/%s/%s/logical_blocks/%06d.dat",
+                 PUNTO_MONTAJE, fileName, tagName, i);
+
+        char *hash_bloque = calcular_hash_bloque(path_logico);
+         log_info(storage_logger, "hash %s %d: ", hash_bloque, i);
+
+        if (hash_bloque == NULL)
+        {
+            log_error(storage_logger, "Hash nulo para bloque lógico %d (%s)", i, path_logico);
+        }
+        else
+        {
+            log_info(storage_logger, "Hash bloque %d: %s", i, hash_bloque);
+            log_info(storage_logger, "hash_bloque addr: %p", hash_bloque);
+
+            list_add(lista_hashes, hash_bloque);
+        }
+
+        // log_info(storage_logger, "Hash bloque %d", i);
+    }
+
+    // creo config del hash index
+    char path_hash_index[PATH_MAX];
+    snprintf(path_hash_index, sizeof(path_hash_index),
+             "%s/blocks_hash_index.config", PUNTO_MONTAJE);
+
+    t_config *hash_index = config_create(path_hash_index);
+
+    if (!hash_index)
+    {
+        log_error(storage_logger, "Error: config_create devolvió NULL para %s", path_hash_index);
+        list_destroy_and_destroy_elements(lista_hashes, free);
+        config_destroy(meta);
+        return false;
+    }
+
+    for (int i = 0; i < list_size(lista_hashes); i++)
+    {
+
+        char *hash_actual = list_get(lista_hashes, i);
+        log_info(storage_logger, "llega aca");
+        if (config_has_property(hash_index, hash_actual))
+        {
+
+            int num_bloque_fisico = config_get_int_value(hash_index, hash_actual);
+            int num_bloque_actual = atoi(logical_blocks[i]);
+            if (num_bloque_fisico != num_bloque_actual)
+            {
+                // Paths
+                char path_logico[PATH_MAX];
+                snprintf(path_logico, sizeof(path_logico),
+                         "%s/files/%s/%s/logical_blocks/%06d.dat",
+                         PUNTO_MONTAJE, fileName, tagName, i);
+
+                char path_fisico_existente[PATH_MAX];
+                snprintf(path_fisico_existente, sizeof(path_fisico_existente),
+                         "%s/physical_blocks/block%04d.dat", PUNTO_MONTAJE, num_bloque_fisico);
+
+                char path_fisico_actual[PATH_MAX];
+                snprintf(path_fisico_actual, sizeof(path_fisico_actual),
+                         "%s/physical_blocks/block%04d.dat", PUNTO_MONTAJE, num_bloque_actual);
+
+                // Liberar bloque fisico actual
+                if (unlink(path_fisico_actual) == -1)
+                {
+                    log_error(storage_logger, "Error unlinkeando bloque físico %d: %s", num_bloque_actual, strerror(errno));
+                }
+                else
+                {
+                    log_info(storage_logger, "Bloque físico %d liberado", num_bloque_actual);
+                    bitarray_clean_bit(g_bitmap, num_bloque_actual);
+                    log_info(storage_logger, "Bitmap modificado");
+                }
+
+                // Reapuntar el lógico al físico existente
+                if (unlink(path_logico) == -1)
+                    log_error(storage_logger, "Error eliminando hardlink lógico %d: %s", i, strerror(errno));
+
+                if (link(path_fisico_existente, path_logico) == -1)
+                    log_error(storage_logger, "Error linkeando lógico %d → físico %d: %s", i, num_bloque_fisico, strerror(errno));
+                else
+                    log_info(storage_logger, "Bloque lógico %d ahora apunta al físico %d", i, num_bloque_fisico);
+
+                // Convertimos logical_blocks[] a enteros
+                int bloques[128];
+                int cant_bloques = 0;
+                for (int k = 0; logical_blocks[k] != NULL; k++)
+                {
+                    bloques[k] = atoi(logical_blocks[k]);
+                    cant_bloques++;
+                }
+
+                // Actualizamos el bloque correspondiente
+                bloques[i] = num_bloque_fisico;
+
+                // Reconstruims el string para luego guardarlo en config de metadata
+                char blocks_str[512];
+                int pos = 0;
+                pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, "[");
+                for (int k = 0; k < cant_bloques; k++)
+                {
+                    pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, "%d", bloques[k]);
+                    if (k < cant_bloques - 1)
+                        pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, ",");
+                }
+                pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, "]");
+
+                // Guardamos en metadata y persistir
+                config_set_value(meta, "BLOCKS", blocks_str);
+                config_save(meta);
+
+                log_info(storage_logger, "Metadata actualizado: %s", blocks_str);
+            }
+        }
+        else
+        {
+            // agregamos hash en el índice
+            int num_bloque_actual = atoi(logical_blocks[i]);
+            char valor_str[16];
+            sprintf(valor_str, "%d", num_bloque_actual);
+
+            config_set_value(hash_index, hash_actual, valor_str);
+            config_save(hash_index);
+
+            log_info(storage_logger, "Hash nuevo agregado al indice: %s = %d", hash_actual, num_bloque_actual);
+        }
+    }
+
+    config_set_value(meta, "ESTADO", "COMMITED");
+    config_save(meta);
+    log_info(storage_logger, "##%d - Commit de File:Tag %s:%s", query_id, fileName, tagName);
+
+    list_destroy_and_destroy_elements(lista_hashes, free); // liberamos
+    config_destroy(meta);
+    config_destroy(hash_index);
     return true;
 }

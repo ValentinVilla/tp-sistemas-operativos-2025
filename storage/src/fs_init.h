@@ -35,4 +35,13 @@ bool cargar_bitmap(char* path_bitmap, int cant_bloques, t_log* storage_logger);
 // Funciones de creación de archivos/bloques
 bool crear_bloque_fisico(const char* blockname);
 
+
+// Variables globales del bitmap (definidas en fs_init.c), deberiamos crear un archivo bitmap pero lo vemos después
+extern t_bitarray* g_bitmap;
+extern void* g_bitmap_mem;
+extern int g_bitmap_fd;
+extern int g_tamanio_bitmap;
+extern pthread_mutex_t g_bitmap_mutex;
+
+
 #endif
