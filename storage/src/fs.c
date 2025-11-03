@@ -156,7 +156,7 @@ bool modificar_archivo_fisico(int blockNumber, const char *data, size_t dataSize
     return true;
 }
 
-bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagName)
+bool crear_archivo_en_files(uint32_t query_id, const char *fileName, const char *tagName)
 {
     if (!fileName || !tagName)
     {
@@ -225,7 +225,7 @@ bool crear_archivo_en_files(int query_id, const char *fileName, const char *tagN
 
 // FUNCION TRUNCAR
 
-bool truncar_file_tag(int query_id, const char *fileName, const char *tagName, int nuevo_tamanio)
+bool truncar_file_tag(uint32_t query_id, const char *fileName, const char *tagName, int nuevo_tamanio)
 {
 
     char path_meta[PATH_MAX];
@@ -300,47 +300,83 @@ bool truncar_file_tag(int query_id, const char *fileName, const char *tagName, i
     {
         for (int i = bloques_actuales_count - 1; i >= bloques_necesarios; i--)
         {
+
             char path_logico[PATH_MAX];
-            snprintf(path_logico, sizeof(path_logico), "%s/%06d.dat", path_logical, i);
+            snprintf(path_logico, sizeof(path_logico),
+                     "%s/files/%s/%s/logical_blocks/%06d.dat",
+                     PUNTO_MONTAJE, fileName, tagName, i);
 
-            if (remove(path_logico) == 0)
-                log_info(storage_logger, "Se elimino bloque logico %06d", i);
+            // eliminamos hardlink del logico
+            if (unlink(path_logico) == -1)
+            {
+                log_error(storage_logger, "##%d - Error eliminando bloque lógico %06d: %s",
+                          query_id, i, strerror(errno));
+            }
             else
-                log_error(storage_logger, "Error al eliminar bloque logico %06d: %s", i, strerror(errno));
-        }
+            {
+                log_info(storage_logger, "##%d - Bloque lógico %06d eliminado.", query_id, i);
+            }
 
-        // FALTA IMPLEMENTAR LA LOGICA DEL BITMAP
+            // Obtener el numero de bloque fisico
+            int nro_bloque_fisico = atoi(bloques_actuales[i]);
+
+            liberar_bloque_fisico(nro_bloque_fisico);
+            log_info(storage_logger, "##%d - Hard Link Eliminado %s:%s - Lógico: %06d - Físico: %d", query_id, fileName, tagName, i, nro_bloque_fisico);
+        }
     }
 
     // actualizar el metadata
     char tamanio_str[32];
     sprintf(tamanio_str, "%d", nuevo_tamanio);
+    config_set_value(meta, "TAMANIO", tamanio_str);
 
-    // armar la cadena BLOCKS=[0,0,0,...] a mano
-    char new_blocks_str[1024]; // tratar de imprementarlo dinamico
-    int pos = 0;
+    // FIX: armar la cadena BLOCKS=[...] correctamente
+    // Usamos 4096 para estar seguros, podés ajustarlo.
+    char new_blocks_str[4096] = "[";
+    int pos = 1; // Empezar después del '['
 
-    pos += sprintf(new_blocks_str + pos, "[");
-    for (int i = 0; i < bloques_necesarios; i++)
+    // 1. Copiar los bloques que ya existían
+    // (Si achicamos, 'bloques_necesarios' es menor y este loop copia menos)
+    for (int i = 0; i < bloques_actuales_count && i < bloques_necesarios; i++)
     {
-        pos += sprintf(new_blocks_str + pos, "0");
-        if (i < bloques_necesarios - 1)
+        pos += sprintf(new_blocks_str + pos, "%s", bloques_actuales[i]);
+        if (i < bloques_necesarios - 1) // Agregar coma si no es el último
             pos += sprintf(new_blocks_str + pos, ",");
     }
+
+    // 2. Agregar los nuevos bloques '0' (si agrandamos)
+    // (Si achicamos, este loop no se ejecuta)
+    for (int i = bloques_actuales_count; i < bloques_necesarios; i++)
+    {
+        pos += sprintf(new_blocks_str + pos, "0");
+        if (i < bloques_necesarios - 1) // Agregar coma si no es el último
+            pos += sprintf(new_blocks_str + pos, ",");
+    }
+
     pos += sprintf(new_blocks_str + pos, "]");
 
-    config_set_value(meta, "TAMANIO", tamanio_str);
     config_set_value(meta, "BLOCKS", new_blocks_str);
 
     config_save(meta);
     config_destroy(meta);
 
-    log_info(storage_logger, "##%d - File Truncado %s:%s - Tamaño: %d", query_id, fileName, tagName, nuevo_tamanio);
+    // Liberar la memoria del array que leímos
+    if (bloques_actuales != NULL)
+    {
+        char **temp = bloques_actuales;
+        while (*temp)
+        {
+            free(*temp);
+            temp++;
+        }
+        free(bloques_actuales);
+    }
 
+    log_info(storage_logger, "##%d - File Truncado %s:%s - Tamaño: %d", query_id, fileName, tagName, nuevo_tamanio);
     return true;
 }
 
-bool tag_file(int query_id, const char *fileName, const char *tagOrigen, const char *tagDestino)
+bool tag_file(uint32_t query_id, const char *fileName, const char *tagOrigen, const char *tagDestino)
 {
 
     // verifico que exista el path del tag origen
@@ -480,6 +516,7 @@ bool tag_file(int query_id, const char *fileName, const char *tagOrigen, const c
 // funcion para calcular hash
 char *calcular_hash_bloque(const char *path_bloque)
 {
+    log_info(storage_logger, "log hash1");
     FILE *archivo = fopen(path_bloque, "rb");
     if (!archivo)
     {
@@ -499,14 +536,12 @@ char *calcular_hash_bloque(const char *path_bloque)
 
     // calcular hash
     char *hash = crypto_md5(buffer, tamanio);
-   
-    
 
     free(buffer);
     return hash; // luego hay que liberarlo
 }
 
-bool commit_tag(int query_id, const char *fileName, const char *tagName)
+bool commit_tag(uint32_t query_id, const char *fileName, const char *tagName)
 {
     char path_tag[PATH_MAX];
     snprintf(path_tag, sizeof(path_tag), "%s/files/%s/%s", PUNTO_MONTAJE, fileName, tagName);
@@ -563,25 +598,22 @@ bool commit_tag(int query_id, const char *fileName, const char *tagName)
     for (int i = 0; logical_blocks[i] != NULL; i++)
     {
         char path_logico[PATH_MAX];
-        snprintf(path_logico, sizeof(path_logico), "%s/files/%s/%s/logical_blocks/%06d.dat",
+        snprintf(path_logico, sizeof(path_logico),
+                 "%s/files/%s/%s/logical_blocks/%06d.dat",
                  PUNTO_MONTAJE, fileName, tagName, i);
 
-        char *hash_bloque = calcular_hash_bloque(path_logico);
-         log_info(storage_logger, "hash %s %d: ", hash_bloque, i);
-
-        if (hash_bloque == NULL)
+        char *hash_tmp = calcular_hash_bloque(path_logico);
+        if (!hash_tmp)
         {
-            log_error(storage_logger, "Hash nulo para bloque lógico %d (%s)", i, path_logico);
-        }
-        else
-        {
-            log_info(storage_logger, "Hash bloque %d: %s", i, hash_bloque);
-            log_info(storage_logger, "hash_bloque addr: %p", hash_bloque);
-
-            list_add(lista_hashes, hash_bloque);
+            log_error(storage_logger, "Hash nulo o error al leer bloque lógico %d (%s)", i, path_logico);
+            continue;
         }
 
-        // log_info(storage_logger, "Hash bloque %d", i);
+        // Duplicamos porque crypto_md5 devuelve un buffer estático
+        char *hash_bloque = strdup(hash_tmp);
+        list_add(lista_hashes, hash_bloque);
+
+        log_info(storage_logger, "Hash bloque %d: %s", i, hash_bloque);
     }
 
     // creo config del hash index
@@ -599,11 +631,19 @@ bool commit_tag(int query_id, const char *fileName, const char *tagName)
         return false;
     }
 
+    // cantidad de bloques logicos
+    int bloques[1024];
+    int cant_bloques = 0;
+    for (int k = 0; logical_blocks[k] != NULL; k++)
+    {
+        bloques[k] = atoi(logical_blocks[k]);
+        cant_bloques++;
+    }
+
     for (int i = 0; i < list_size(lista_hashes); i++)
     {
 
         char *hash_actual = list_get(lista_hashes, i);
-        log_info(storage_logger, "llega aca");
         if (config_has_property(hash_index, hash_actual))
         {
 
@@ -625,21 +665,12 @@ bool commit_tag(int query_id, const char *fileName, const char *tagName)
                 snprintf(path_fisico_actual, sizeof(path_fisico_actual),
                          "%s/physical_blocks/block%04d.dat", PUNTO_MONTAJE, num_bloque_actual);
 
-                // Liberar bloque fisico actual
-                if (unlink(path_fisico_actual) == -1)
-                {
-                    log_error(storage_logger, "Error unlinkeando bloque físico %d: %s", num_bloque_actual, strerror(errno));
-                }
-                else
-                {
-                    log_info(storage_logger, "Bloque físico %d liberado", num_bloque_actual);
-                    bitarray_clean_bit(g_bitmap, num_bloque_actual);
-                    log_info(storage_logger, "Bitmap modificado");
-                }
-
                 // Reapuntar el lógico al físico existente
                 if (unlink(path_logico) == -1)
                     log_error(storage_logger, "Error eliminando hardlink lógico %d: %s", i, strerror(errno));
+
+                // Liberar bloque fisico actual
+                liberar_bloque_fisico(num_bloque_actual);
 
                 if (link(path_fisico_existente, path_logico) == -1)
                     log_error(storage_logger, "Error linkeando lógico %d → físico %d: %s", i, num_bloque_fisico, strerror(errno));
@@ -647,14 +678,6 @@ bool commit_tag(int query_id, const char *fileName, const char *tagName)
                     log_info(storage_logger, "Bloque lógico %d ahora apunta al físico %d", i, num_bloque_fisico);
 
                 // Convertimos logical_blocks[] a enteros
-                int bloques[128];
-                int cant_bloques = 0;
-                for (int k = 0; logical_blocks[k] != NULL; k++)
-                {
-                    bloques[k] = atoi(logical_blocks[k]);
-                    cant_bloques++;
-                }
-
                 // Actualizamos el bloque correspondiente
                 bloques[i] = num_bloque_fisico;
 
@@ -664,7 +687,7 @@ bool commit_tag(int query_id, const char *fileName, const char *tagName)
                 pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, "[");
                 for (int k = 0; k < cant_bloques; k++)
                 {
-                    pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, "%d", bloques[k]);
+                    pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, "%04d", bloques[k]);
                     if (k < cant_bloques - 1)
                         pos += snprintf(blocks_str + pos, sizeof(blocks_str) - pos, ",");
                 }
@@ -685,11 +708,13 @@ bool commit_tag(int query_id, const char *fileName, const char *tagName)
             sprintf(valor_str, "%d", num_bloque_actual);
 
             config_set_value(hash_index, hash_actual, valor_str);
-            config_save(hash_index);
+            
 
             log_info(storage_logger, "Hash nuevo agregado al indice: %s = %d", hash_actual, num_bloque_actual);
         }
     }
+
+    config_save(hash_index);
 
     config_set_value(meta, "ESTADO", "COMMITED");
     config_save(meta);

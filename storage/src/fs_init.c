@@ -1,11 +1,5 @@
 #include "fs_init.h"
 
-t_bitarray* g_bitmap;
-void* g_bitmap_mem;
-int g_bitmap_fd;
-int g_tamanio_bitmap;
-pthread_mutex_t g_bitmap_mutex;
-
 void inicializar_filesystem(char* fresh_start) {
     if (strcmp(fresh_start, "TRUE") == 0) {
         log_info(storage_logger, "FRESH_START=TRUE - Limpiando y creando estructura inicial del File System.");
@@ -52,13 +46,22 @@ bool cargar_bitmap(char* path_bitmap, int cant_bloques, t_log* storage_logger){
     if (!g_bitmap) {
         log_error(storage_logger, "Error al crear bitarray desde archivo existente");
         munmap(g_bitmap_mem, g_tamanio_bitmap);
-        close(g_bitmap_fd);
+        //close(g_bitmap_fd);
         return false;
     }
 
     log_info(storage_logger, "Bitmap existente cargado correctamente");
-    close(g_bitmap_fd);
     return true;
+}
+void sincronizar_bitmap() {
+    if (!g_bitmap_mem) {
+        log_error(storage_logger, "No se puede sincronizar bitmap: memoria no mapeada");
+        return;
+    }
+
+    if (msync(g_bitmap_mem, g_tamanio_bitmap, MS_SYNC) == -1) {
+        log_error(storage_logger, "Error sincronizando bitmap: %s", strerror(errno));
+    }
 }
 
 void limpiar_directorio(const char* path) {
@@ -94,6 +97,7 @@ void limpiar_directorio(const char* path) {
     closedir(dir);
 }
 
+
 void crear_directorio_si_no_existe(const char* path) {
     struct stat st = {0};   // Estructura para obtener info del archivo/directorio
     if (stat(path, &st) == -1) { // Si no existe el directorio, se crea con mkdir
@@ -114,15 +118,15 @@ void crear_bitmap_y_mmapear(const char* path, int cant_bloques) {
     ftruncate(g_bitmap_fd, g_tamanio_bitmap);
 
     // Mapeamos el archivo en memoria
-    void* g_g_bitmap_mem = mmap(NULL, g_tamanio_bitmap, PROT_READ | PROT_WRITE, MAP_SHARED, g_bitmap_fd, 0);
-    if (g_g_bitmap_mem == MAP_FAILED) {
+    g_bitmap_mem = mmap(NULL, g_tamanio_bitmap, PROT_READ | PROT_WRITE, MAP_SHARED, g_bitmap_fd, 0);
+    if (g_bitmap_mem == MAP_FAILED) {
         log_error(storage_logger, "Error en mmap del bitmap");
         close(g_bitmap_fd);
         exit(EXIT_FAILURE);
     }
 
     // Creamos el bitarray de commons a partir del mmap
-    g_bitmap = bitarray_create_with_mode(g_g_bitmap_mem, g_tamanio_bitmap, LSB_FIRST);
+    g_bitmap = bitarray_create_with_mode(g_bitmap_mem, g_tamanio_bitmap, LSB_FIRST);
 
     // Inicializamos todos los bits en 0
     for (int i = 0; i < cant_bloques; i++) {
@@ -133,11 +137,7 @@ void crear_bitmap_y_mmapear(const char* path, int cant_bloques) {
     bitarray_set_bit(g_bitmap, 0);
     
     // Sincronizamos cambios al archivo
-    msync(g_g_bitmap_mem, g_tamanio_bitmap, MS_SYNC);
-
-    // Desmapeamos
-    munmap(g_g_bitmap_mem, g_tamanio_bitmap);
-    close(g_bitmap_fd);
+    msync(g_bitmap_mem, g_tamanio_bitmap, MS_SYNC);
     
     log_info(storage_logger, "Bitmap creado y bloque 0 reservado correctamente");
 }

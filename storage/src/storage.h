@@ -30,7 +30,7 @@ extern int RETARDO_ACCESO_BLOQUE;
 
 // BITMAP
 extern t_bitarray* g_bitmap;
-extern void* g_g_bitmap_mem;
+extern void* g_bitmap_mem;
 extern int g_bitmap_fd;
 extern int g_tamanio_bitmap;
 extern pthread_mutex_t g_bitmap_mutex;
@@ -49,5 +49,6 @@ void iniciar_config(char* ruta);
 void esperar_conexiones();
 void atender_worker(void* arg);
 void enviar_respuesta(int respuesta, int socket_cliente, int tipo_operacion);
+void liberar_bloque_fisico(int nro_bloque);
 
 #endif
