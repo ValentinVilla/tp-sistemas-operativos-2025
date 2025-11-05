@@ -57,6 +57,260 @@ bool existe_archivo(char *file, char *tag)
     }
 }
 
+// Comprueba si el estado del metadata.config del Tag coincide con el estado_esperado.
+// Devuelve true si coincide exactamente, false en cualquier otro caso (incluye metadata inexistente o clave ausente).
+bool estado_tag_es(const char *fileName, const char *tagName, const char *estado_esperado)
+{
+    if (!fileName || !tagName || !estado_esperado)
+    {
+        log_error(storage_logger, "estado_tag_es: argumentos NULL");
+        return false;
+    }
+
+    char path_meta[PATH_MAX];
+    int needed = snprintf(path_meta, sizeof(path_meta), "%s/files/%s/%s/metadata.config", PUNTO_MONTAJE, fileName, tagName);
+    if (needed < 0 || (size_t)needed >= sizeof(path_meta))
+    {
+        log_error(storage_logger, "estado_tag_es: path truncado o error al construir ruta de metadata");
+        return false;
+    }
+
+    t_config *meta = config_create(path_meta);
+    if (!meta)
+    {
+        log_error(storage_logger, "No se pudo abrir el metadata: %s", path_meta);
+        return false;
+    }
+
+    const char *estado = config_get_string_value(meta, "ESTADO");
+    if (!estado)
+    {
+        log_error(storage_logger, "Clave ESTADO ausente en metadata: %s", path_meta);
+        config_destroy(meta);
+        return false;
+    }
+
+    bool igual = (strcmp(estado, estado_esperado) == 0);
+
+    if (!igual)
+        log_info(storage_logger, "estado_tag_es: estado actual '%s' != esperado '%s' (%s)", estado, estado_esperado, path_meta);
+
+    config_destroy(meta);
+    return igual;
+}
+
+/*
+retornos posibles (negativos):
+ -1: argumentos invalidos (punteros nulos)
+ -2: error al construir ruta (path truncado)
+ -3: no se pudo abrir el metadata (archivo inexistente o inaccesible)
+ -4: direccion base fuera de rango del tamanio del tag
+ -5: bloque logico no existe (no hay archivo en logical_blocks con ese indice)
+ -6: error abriendo el archivo del bloque
+ -7: error posicionando el puntero en el archivo (fseek)
+*/
+int buscar_bloque_por_direccion(const char *fileName, const char *tagName, size_t direccionBase, const char *contenido, FILE **punteroArchivo, int *offset)
+{
+    if (!fileName || !tagName || !punteroArchivo || !offset)
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: argumentos invalidos");
+        return -1;
+    }
+
+    log_info(storage_logger, "buscar_bloque_por_direccion: entrada file=%s tag=%s direccion=%zu", fileName, tagName, direccionBase);
+
+    char path_meta[PATH_MAX];
+
+    // escribimos en path_meta la ruta al metadata.config 
+    int needed = snprintf(path_meta, sizeof(path_meta), "%s/files/%s/%s/metadata.config", PUNTO_MONTAJE, fileName, tagName);
+    if (needed < 0 || (size_t)needed >= sizeof(path_meta))
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: path truncado o error al construir ruta metadata");
+        return -2;
+    }
+
+    t_config *meta = config_create(path_meta);
+    if (!meta)
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: no se pudo abrir metadata %s", path_meta);
+        return -3;
+    }
+
+    int tamanio = config_get_int_value(meta, "TAMANIO");
+    if (tamanio < 0)
+        tamanio = 0;
+
+    // si la direccion base esta fuera del tamanio del archivo, es error
+    if ((size_t)tamanio == 0 || direccionBase >= (size_t)tamanio)
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: direccion fuera de rango (direccion=%zu tamanio=%d) %s:%s", direccionBase, tamanio, fileName, tagName);
+        config_destroy(meta);
+        return -4;
+    }
+
+    // calcular bloque logico y offset dentro del bloque
+    int bloque_logico = (int)(direccionBase / BLOCK_SIZE);
+    int offset_interno = (int)(direccionBase % BLOCK_SIZE);
+
+    // construir path al bloque logico
+    char path_logical[PATH_MAX];
+    needed = snprintf(path_logical, sizeof(path_logical), "%s/files/%s/%s/logical_blocks/%06d.dat", PUNTO_MONTAJE, fileName, tagName, bloque_logico);
+    if (needed < 0 || (size_t)needed >= sizeof(path_logical))
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: path truncado al construir ruta bloque logico");
+        config_destroy(meta);
+        return -2;
+    }
+
+    if (access(path_logical, F_OK) != 0)
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: bloque logico no existe %s", path_logical);
+        config_destroy(meta);
+        return -5;
+    }
+
+    FILE *f = fopen(path_logical, "r+b");
+    if (!f)
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: error abriendo archivo del bloque %s: %s", path_logical, strerror(errno));
+        config_destroy(meta);
+        return -6;
+    }
+
+    if (fseek(f, offset_interno, SEEK_SET) != 0)
+    {
+        log_error(storage_logger, "buscar_bloque_por_direccion: error posicionando puntero en %s: %s", path_logical, strerror(errno));
+        fclose(f);
+        config_destroy(meta);
+        return -7;
+    }
+
+    // devolver resultados
+    *punteroArchivo = f;
+    *offset = offset_interno;
+
+    log_info(storage_logger, "buscar_bloque_por_direccion: salida bloque=%d offset=%d file=%s", bloque_logico, offset_interno, path_logical);
+
+    config_destroy(meta);
+    return 0;
+}
+
+// retorna la cantidad de bytes restantes desde el archivo (file dentro de logical_blocks)
+// y el offset indicado. devuelve valor >=0 con los bytes restantes, o negativo en error.
+int espacio_restante_desde_bloque(FILE *f, int offset)
+{
+    if (!f)
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: argumento file NULL");
+        return -1;
+    }
+    if (offset < 0)
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: offset invalido %d", offset);
+        return -5;
+    }
+
+    int fd = fileno(f);
+    if (fd == -1)
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: fileno fallo: %s", strerror(errno));
+        return -2;
+    }
+
+    char proc_path[64];
+    snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
+
+    char real_path[PATH_MAX];
+    ssize_t r = readlink(proc_path, real_path, sizeof(real_path) - 1);
+    if (r == -1)
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: readlink fallo para fd %d: %s", fd, strerror(errno));
+        return -2;
+    }
+    real_path[r] = '\0';
+
+    char *p = strrchr(real_path, '/');
+    if (!p)
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: path invalido %s", real_path);
+        return -3;
+    }
+
+    char filename[NAME_MAX + 1];
+    strncpy(filename, p + 1, sizeof(filename));
+    filename[sizeof(filename) - 1] = '\0';
+
+    int bloque_idx = -1;
+    if (sscanf(filename, "%6d.dat", &bloque_idx) != 1)
+    {
+        int tmp;
+        if (sscanf(filename, "%d", &tmp) == 1)
+            bloque_idx = tmp;
+        else
+        {
+            log_error(storage_logger, "espacio_restante_desde_bloque: nombre de bloque no reconocido %s", filename);
+            return -3;
+        }
+    }
+
+    char dir_path[PATH_MAX];
+    size_t base_len = (size_t)(p - real_path);
+    if (base_len + 1 >= sizeof(dir_path))
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: path demasiado largo %s", real_path);
+        return -2;
+    }
+    strncpy(dir_path, real_path, base_len);
+    dir_path[base_len] = '\0';
+
+    struct stat st;
+    if (fstat(fd, &st) != 0)
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: fstat fallo en %s: %s", real_path, strerror(errno));
+        return -4;
+    }
+    off_t size_current = st.st_size;
+    if (offset >= (int)size_current)
+    {
+        log_error(storage_logger, "espacio_restante_desde_bloque: offset (%d) >= tamaño archivo (%jd) %s", offset, (intmax_t)size_current, real_path);
+        return -5;
+    }
+
+    off_t total = (off_t)size_current - (off_t)offset;
+
+    for (int i = bloque_idx + 1;; i++)
+    {
+        char next_path[PATH_MAX];
+        int needed = snprintf(next_path, sizeof(next_path), "%s/%06d.dat", dir_path, i);
+        if (needed < 0 || (size_t)needed >= sizeof(next_path))
+        {
+            log_error(storage_logger, "espacio_restante_desde_bloque: path truncado construyendo %s/%06d.dat", dir_path, i);
+            break;
+        }
+        struct stat st2;
+        if (stat(next_path, &st2) != 0)
+        {
+            if (errno == ENOENT)
+                break;
+            else
+            {
+                log_error(storage_logger, "espacio_restante_desde_bloque: stat fallo en %s: %s", next_path, strerror(errno));
+                break;
+            }
+        }
+        total += st2.st_size;
+        if (total > INT_MAX)
+        {
+            total = INT_MAX;
+            break;
+        }
+    }
+
+    log_info(storage_logger, "espacio_restante_desde_bloque: archivo=%s bloque=%d offset=%d restante=%jd", real_path, bloque_idx, offset, (intmax_t)total);
+
+    return (int)total;
+}
+
 static bool crear_directorio_recursivo(const char *path)
 {
     char tmp[PATH_MAX];
@@ -93,7 +347,8 @@ static bool crear_directorio_recursivo(const char *path)
 }
 
 // Work in progress
-bool modificar_archivo_fisico(int blockNumber, const char *data, size_t dataSize, size_t byteStart, size_t length)
+// Funcion para modificar un unico bloque fisico
+bool modificar_bloque_fisico(int blockNumber, const char *data, size_t dataSize, size_t byteStart, size_t length)
 {
     if (blockNumber < 0 || blockNumber >= (FS_SIZE / BLOCK_SIZE))
     {
