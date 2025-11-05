@@ -214,6 +214,33 @@ void atender_worker(void *arg)
              *    Si está compartido → copiar contenido a un nuevo bloque físico y actualizar referencia.
              * 4. Aplicar RETARDO_OPERACION + RETARDO_ACCESO_BLOQUE.
              */
+            char *fileName = extraer_string_de_buffer(buffer);
+            char *tagName    = extraer_string_de_buffer(buffer);
+            int direccion_base   = extraer_int_de_buffer(buffer);
+            int length   = extraer_int_de_buffer(buffer);
+            // Esto esta dudosisimo, hay que ver si contenido no ser'a otra cosa
+            char *contenido  = extraer_de_buffer(buffer); // contiene BLOCK_SIZE bytes enviados por el Worker
+
+            if(estado_tag_es(fileName, tagName, "COMMITED")) {
+                log_error(storage_logger, "Error: No se puede escribir en un tag COMMITED %s:%s", fileName, tagName);
+                // TODO: Responder con codigo de error adecuado segun el caso.
+                enviar_respuesta(-1, socket_cliente, OP_WRITE_BLOCK);
+                break;
+            }
+
+            // Agregar puntero al bloque correspondiente y su offset
+            FILE *bloque = NULL;
+            int offset = 0;
+            int rc = buscar_bloque_por_direccion(fileName, tagName, (size_t)direccion_base, contenido, &bloque, &offset);
+            // Si hay error, avisar y break
+            if (rc != 0) {
+                log_error(storage_logger, "Error buscando bloque para escritura en %s:%s direccionBase=%d rc=%d", fileName, tagName, direccion_base, rc);
+                enviar_respuesta(-1, socket_cliente, OP_WRITE_BLOCK);
+                break;
+            }
+
+            // Escribir el bloque 
+
 
             // Enviamos el OK
             enviar_respuesta(200, socket_cliente, OP_WRITE_BLOCK);
