@@ -113,16 +113,36 @@ void crear_bitmap_y_mmapear(const char* path, int cant_bloques) {
     // Aseguramos que el archivo tenga el tamanio correcto
     ftruncate(g_bitmap_fd, g_tamanio_bitmap);
 
-    // Mapeamos el archivo en memoria
-    void* g_g_bitmap_mem = mmap(NULL, g_tamanio_bitmap, PROT_READ | PROT_WRITE, MAP_SHARED, g_bitmap_fd, 0);
-    if (g_g_bitmap_mem == MAP_FAILED) {
+    // Mapeamos el archivo en memoria y guardamos en variables globales
+    g_bitmap_fd = open(path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);
+    if (g_bitmap_fd == -1) {
+        log_error(storage_logger, "No se pudo abrir/crear el archivo bitmap.bin");
+        exit(EXIT_FAILURE);
+    }
+
+    // Aseguramos que el archivo tenga el tamanio correcto
+    if (ftruncate(g_bitmap_fd, g_tamanio_bitmap) != 0) {
+        log_error(storage_logger, "Error al truncar bitmap.bin");
+        close(g_bitmap_fd);
+        exit(EXIT_FAILURE);
+    }
+
+    g_bitmap_mem = mmap(NULL, g_tamanio_bitmap, PROT_READ | PROT_WRITE, MAP_SHARED, g_bitmap_fd, 0);
+    if (g_bitmap_mem == MAP_FAILED) {
         log_error(storage_logger, "Error en mmap del bitmap");
         close(g_bitmap_fd);
         exit(EXIT_FAILURE);
     }
 
     // Creamos el bitarray de commons a partir del mmap
-    g_bitmap = bitarray_create_with_mode(g_g_bitmap_mem, g_tamanio_bitmap, LSB_FIRST);
+    g_bitmap = bitarray_create_with_mode(g_bitmap_mem, g_tamanio_bitmap, LSB_FIRST);
+
+    if (!g_bitmap) {
+        log_error(storage_logger, "Error al crear bitarray para bitmap");
+        munmap(g_bitmap_mem, g_tamanio_bitmap);
+        close(g_bitmap_fd);
+        exit(EXIT_FAILURE);
+    }
 
     // Inicializamos todos los bits en 0
     for (int i = 0; i < cant_bloques; i++) {
@@ -131,14 +151,16 @@ void crear_bitmap_y_mmapear(const char* path, int cant_bloques) {
 
     // Marcamos el bloque 0 como ocupado (ya que se usa para initial_file:BASE)
     bitarray_set_bit(g_bitmap, 0);
-    
-    // Sincronizamos cambios al archivo
-    msync(g_g_bitmap_mem, g_tamanio_bitmap, MS_SYNC);
 
-    // Desmapeamos
-    munmap(g_g_bitmap_mem, g_tamanio_bitmap);
+    // Inicializar mutex para proteger el bitmap
+    pthread_mutex_init(&g_bitmap_mutex, NULL);
+
+    // Sincronizamos cambios al archivo
+    msync(g_bitmap_mem, g_tamanio_bitmap, MS_SYNC);
+
+    // No desmapeamos: mantenemos g_bitmap_mem mapeado mientras corre el proceso
     close(g_bitmap_fd);
-    
+
     log_info(storage_logger, "Bitmap creado y bloque 0 reservado correctamente");
 }
 
