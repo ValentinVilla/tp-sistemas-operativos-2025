@@ -789,9 +789,9 @@ static bool find_free_physical_index(int *out_index)
     return false;
 }
 
-// --- Helpers to manipulate BLOCKS in metadata ---
-// Establece el valor del bloque fisico en la posicion logical_idx dentro de BLOCKS
-static bool metadata_set_block_at(const char *fileName, const char *tagName, int logical_idx, int phys_idx)
+// --- Helpers para manipular BLOCKS en metadata ---
+// Establece el valor del bloque físico en la posición logical_idx dentro de BLOCKS del metadata del file:tag
+static bool establecer_block_en_metadata(const char *fileName, const char *tagName, int logical_idx, int phys_idx)
 {
     if (!fileName || !tagName || logical_idx < 0)
         return false;
@@ -801,7 +801,7 @@ static bool metadata_set_block_at(const char *fileName, const char *tagName, int
     t_config *meta = config_create(path_meta);
     if (!meta)
     {
-        log_error(storage_logger, "metadata_set_block_at: no se pudo abrir %s", path_meta);
+        log_error(storage_logger, "establecer_block_en_metadata: no se pudo abrir %s", path_meta);
         return false;
     }
 
@@ -813,14 +813,14 @@ static bool metadata_set_block_at(const char *fileName, const char *tagName, int
     }
     else
     {
-        log_error(storage_logger, "metadata_set_block_at: BLOCKS ausente en %s", path_meta);
+        log_error(storage_logger, "establecer_block_en_metadata: BLOCKS ausente en %s", path_meta);
         config_destroy(meta);
         return false;
     }
 
     if (logical_idx >= blocks_count)
     {
-        log_error(storage_logger, "metadata_set_block_at: logical_idx fuera de rango (%d >= %d) %s", logical_idx, blocks_count, path_meta);
+        log_error(storage_logger, "establecer_block_en_metadata: logical_idx fuera de rango (%d >= %d) %s", logical_idx, blocks_count, path_meta);
         config_destroy(meta);
         return false;
     }
@@ -830,7 +830,7 @@ static bool metadata_set_block_at(const char *fileName, const char *tagName, int
     char *new_blocks = malloc(buf_sz);
     if (!new_blocks)
     {
-        log_error(storage_logger, "metadata_set_block_at: malloc fallo");
+        log_error(storage_logger, "establecer_block_en_metadata: malloc fallo");
         config_destroy(meta);
         return false;
     }
@@ -856,79 +856,46 @@ static bool metadata_set_block_at(const char *fileName, const char *tagName, int
     return true;
 }
 
-// Cuenta cuantas referencias al bloque fisico phys_idx existen en todos los metadata
-static int metadata_count_references(int phys_idx)
-{
-    int count = 0;
-    char files_dir[PATH_MAX];
-    snprintf(files_dir, sizeof(files_dir), "%s/files", PUNTO_MONTAJE);
-
-    DIR *d_files = opendir(files_dir);
-    if (!d_files)
-    {
-        log_error(storage_logger, "metadata_count_references: no se pudo abrir %s", files_dir);
-        return 0;
-    }
-
-    struct dirent *ent_file;
-    while ((ent_file = readdir(d_files)) != NULL)
-    {
-        if (strcmp(ent_file->d_name, ".") == 0 || strcmp(ent_file->d_name, "..") == 0)
-            continue;
-
-        char file_path[PATH_MAX];
-        snprintf(file_path, sizeof(file_path), "%s/%s", files_dir, ent_file->d_name);
-        struct stat st_file;
-        if (stat(file_path, &st_file) != 0 || !S_ISDIR(st_file.st_mode))
-            continue;
-
-        DIR *d_tags = opendir(file_path);
-        if (!d_tags) continue;
-
-        struct dirent *ent_tag;
-        while ((ent_tag = readdir(d_tags)) != NULL)
-        {
-            if (strcmp(ent_tag->d_name, ".") == 0 || strcmp(ent_tag->d_name, "..") == 0)
-                continue;
-
-            char path_meta[PATH_MAX];
-            snprintf(path_meta, sizeof(path_meta), "%s/%s/metadata.config", file_path, ent_tag->d_name);
-            t_config *meta = config_create(path_meta);
-            if (!meta) continue;
-            char **blocks = config_get_array_value(meta, "BLOCKS");
-            if (blocks)
-            {
-                for (int i = 0; blocks[i] != NULL; i++)
-                {
-                    int v = atoi(blocks[i]);
-                    if (v == phys_idx) count++;
-                }
-            }
-            config_destroy(meta);
-        }
-        closedir(d_tags);
-    }
-    closedir(d_files);
-    return count;
-}
-
-// Si phys_idx no es referenciado por ningun metadata, libera el bit en el bitmap
-static void metadata_clear_bitmap_if_unreferenced(int phys_idx)
+// Verifica si el bloque físico (por índice) NO tiene referencias lógicas
+// y libera su bit en el bitmap en ese caso. Usa stat sobre el archivo físico
+static void liberar_bitmap_si_no_hay_referencias(int phys_idx)
 {
     if (phys_idx < 0) return;
-    int refs = metadata_count_references(phys_idx);
-    if (refs == 0 && g_bitmap != NULL && g_bitmap_mem != NULL)
+
+    char phys_path[PATH_MAX];
+    snprintf(phys_path, sizeof(phys_path), "%s/physical_blocks/block%04d.dat", PUNTO_MONTAJE, phys_idx);
+
+    struct stat st;
+    if (stat(phys_path, &st) != 0)
     {
-        pthread_mutex_lock(&g_bitmap_mutex);
+        log_warning(storage_logger, "liberar_bitmap_si_no_hay_referencias: stat fallo para %s: %s", phys_path, strerror(errno));
+        return;
+    }
+
+    // Si sólo existe el enlace físico (st_nlink == 1) no hay enlaces lógicos
+    if (st.st_nlink != 1)
+    {
+        // Hay al menos otro hardlink además del físico; no se puede liberar
+        return;
+    }
+
+    // Double-check bajo mutex: asegurarnos que sigue sin referencias antes de limpiar el bitmap
+    if (g_bitmap == NULL || g_bitmap_mem == NULL)
+        return;
+
+    pthread_mutex_lock(&g_bitmap_mutex);
+    // Re-stat para confirmar
+    if (stat(phys_path, &st) == 0 && st.st_nlink == 1)
+    {
         if (phys_idx >= 0 && phys_idx < (FS_SIZE / BLOCK_SIZE))
         {
             bitarray_clean_bit(g_bitmap, phys_idx);
             if (g_bitmap_mem && g_tamanio_bitmap > 0)
                 msync(g_bitmap_mem, g_tamanio_bitmap, MS_SYNC);
-            log_info(storage_logger, "metadata_clear_bitmap_if_unreferenced: liberado bitmap para phys %d", phys_idx);
+            log_info(storage_logger, "liberar_bitmap_si_no_hay_referencias: liberado bitmap para phys %d", phys_idx);
         }
-        pthread_mutex_unlock(&g_bitmap_mutex);
     }
+    pthread_mutex_unlock(&g_bitmap_mutex);
 }
 
 // TODO: Que al asignarle un bloque fisico nuevo al file:tag, lo agregue en blocks del metadata.config dentro del file:tag y que desasigne el que fue desasignado. metadata.config. Campo BLOCKS=[x,y,z...]. x, y, z son enteros. Revisar que tipo
@@ -1115,6 +1082,35 @@ bool escribir_file_tag(int query_id, const char* fileName, const char* tagName, 
             {
                 log_error(storage_logger, "##%d - escribir_file_tag: link(%s -> %s) fallo: %s", query_id, phys_dst, logical_path, strerror(errno));
                 return false;
+            }
+
+            // Actualizar metadata: asignar nuevo bloque en BLOCKS y liberar el antiguo si queda sin referencias
+            {
+                int logical_idx = -1;
+                char *pfn = strrchr(logical_path, '/');
+                if (pfn) pfn++;
+                if (pfn)
+                {
+                    if (sscanf(pfn, "%6d.dat", &logical_idx) != 1)
+                        sscanf(pfn, "%d", &logical_idx);
+                }
+
+                int old_phys_idx = -1;
+                char *pp = strrchr(phys_src, '/');
+                if (pp) pp++;
+                if (pp)
+                {
+                    if (sscanf(pp, "block%04d.dat", &old_phys_idx) != 1)
+                        sscanf(pp, "%d", &old_phys_idx);
+                }
+
+                if (!establecer_block_en_metadata(fileName, tagName, logical_idx, new_idx))
+                {
+                    log_error(storage_logger, "##%d - escribir_file_tag: fallo actualizando metadata BLOCKS %s:%s (logical=%d -> phys=%d)", query_id, fileName, tagName, logical_idx, new_idx);
+                    return false;
+                }
+
+                liberar_bitmap_si_no_hay_referencias(old_phys_idx);
             }
 
             log_info(storage_logger, "##%d - escribir_file_tag: COW realizado %s -> %s (offset=%d len=%zu)", query_id, phys_src, phys_dst, blkOffset, writeSize);
