@@ -233,13 +233,13 @@ void procesar_mensajes_master()
                 break;
             }
 
-            uint32_t query_id = extraer_int_de_buffer(buffer);
+            uint32_t query_id = extraer_uint32_de_buffer(buffer);
 
             pthread_mutex_lock(&mx_ejecucion);
 
             if (ejecutando_query && query_actual_id == query_id)
             {
-                log_info(worker_logger, "## Query %d: Desalojada por pedido del Master", query_id);
+                log_info(worker_logger, "## Query <%d>: Desalojada por pedido del Master", query_id);
 
                 // Respondemoss con PC actual
                 t_buffer *buffer_respuesta = crear_buffer();
