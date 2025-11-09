@@ -247,8 +247,15 @@ static entrada_pagina_t* cargar_pagina(const char* file_tag, int num_pagina, uin
             // En caso de error, la página queda con datos basura pero al menos está estructurada
         }
 
-        log_info(worker_logger, "Query %d: - Memoria Add - File: %s - Pagina: %d - Marco: %d",
-                 query_id, file_tag, num_pagina, nueva->marco);
+        // Parsear file_tag para los logs
+        char* ft_copy_log = strdup(file_tag);
+        char* nombre_log = strtok(ft_copy_log, ":");
+        char* tag_log = strtok(NULL, ":");
+
+        log_info(worker_logger, "Query %d: Se asigna el Marco: %d a la Página: %d perteneciente al - File: %s - Tag: %s",
+                 query_id, nueva->marco, num_pagina, nombre_log ? nombre_log : "?", tag_log ? tag_log : "?");
+
+        free(ft_copy_log);
         return nueva;
     }
 
@@ -375,14 +382,47 @@ void flush_file(const char* file_tag, uint32_t query_id) {
     pthread_mutex_unlock(&mx_memoria);
 }
 
+void flush_todas_las_paginas(uint32_t query_id) {
+    pthread_mutex_lock(&mx_memoria);
+
+    log_info(worker_logger, "Query %d: Haciendo flush de TODAS las páginas modificadas antes de desalojo", query_id);
+
+    for (int i = 0; i < list_size(tabla_paginas); i++) {
+        entrada_pagina_t* entrada = list_get(tabla_paginas, i);
+        if (entrada->modificado) {
+            log_info(worker_logger, "Query %d: FLUSH pagina %d del File %s",
+                     query_id, entrada->pagina, entrada->file_tag);
+
+            // Enviar página modificada al Storage
+            int marco_base = entrada->marco * BLOCK_SIZE;
+            if (!enviar_pagina_storage(entrada->file_tag, entrada->pagina, memoria_interna + marco_base)) {
+                log_error(worker_logger, "Query %d: Error al hacer flush de página al Storage", query_id);
+                // Continuar con las demás páginas aunque esta falle
+            } else {
+                // Solo marcar como no modificada si el envío fue exitoso
+                entrada->modificado = false;
+            }
+        }
+    }
+
+    pthread_mutex_unlock(&mx_memoria);
+}
+
 void liberar_paginas_file(const char* file_tag, uint32_t query_id) {
     pthread_mutex_lock(&mx_memoria);
 
     for (int i = 0; i < list_size(tabla_paginas); i++) {
         entrada_pagina_t* entrada = list_get(tabla_paginas, i);
         if (strcmp(entrada->file_tag, file_tag) == 0) {
-            log_info(worker_logger, "Query %d: Se libera el Marco %d perteneciente al File %s",
-                     query_id, entrada->marco, entrada->file_tag);
+            // Parsear file_tag para el log
+            char* ft_copy = strdup(entrada->file_tag);
+            char* nombre = strtok(ft_copy, ":");
+            char* tag = strtok(NULL, ":");
+
+            log_info(worker_logger, "Query %d: Se libera el Marco: %d perteneciente al - File: %s - Tag: %s",
+                     query_id, entrada->marco, nombre ? nombre : "?", tag ? tag : "?");
+
+            free(ft_copy);
             list_remove(tabla_paginas, i);
             free(entrada->file_tag);
             free(entrada);

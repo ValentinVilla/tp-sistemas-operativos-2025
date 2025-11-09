@@ -239,15 +239,23 @@ void procesar_interrupciones_master()
             {
                 log_info(worker_logger, "## Query <%d>: Desalojada por pedido del Master", query_id);
 
+                // Marcar como no ejecutando para que ejecutar_query() se detenga
+                ejecutando_query = false;
+
+                pthread_mutex_unlock(&mx_ejecucion);
+
+                // IMPORTANTE: Hacer FLUSH de todas las páginas modificadas antes de desalojar
+                // Esto es requerido por el enunciado
+                flush_todas_las_paginas(query_id);
+
+                pthread_mutex_lock(&mx_ejecucion);
+
                 // Respondemos con PC actual por el MISMO socket de interrupciones
                 t_buffer *buffer_respuesta = crear_buffer();
                 add_int_to_buffer(buffer_respuesta, pc_actual+1);
 
                 t_paquete *paquete_respuesta = crear_paquete(RESPUESTA_DESALOJO, buffer_respuesta);
                 enviar_paquete(paquete_respuesta, socket_master_interrupt);
-
-                // Marcar como no ejecutando para que ejecutar_query() se detenga
-                ejecutando_query = false;
 
                 free(buffer_respuesta);
                 free(paquete_respuesta);
@@ -548,38 +556,39 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         break;
 
     case INST_WRITE:
-         
 
-                 memoria_escribir(query_id, inst->file_tag, inst->direccion_base, inst->contenido);
-                 // faltan cosas dentro de esta funcion (esa funcion la estaba)
+        memoria_escribir(query_id, inst->file_tag, inst->direccion_base, inst->contenido);
 
-                 break;
+        log_info(worker_logger, "## Query <%d>: Instrucción realizada: <WRITE>", query_id);
+        break;
 
     case INST_READ:
 
-                 // leemos
-                 char *contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
+        // Leer de memoria
+        char *contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
 
-                 if (!contenido_leido)
-                 {
-                     log_error(worker_logger, "Query %d: Error al leer de memoria", query_id);
-                     break;
-                 }
+        if (!contenido_leido)
+        {
+            log_error(worker_logger, "Query %d: Error al leer de memoria", query_id);
+            break;
+        }
 
-                 // Enviar al Master
-                 t_buffer *buffer_lectura = crear_buffer();
-                 add_uint32_to_buffer(buffer_lectura, query_id);
-                 add_string_to_buffer(buffer_lectura, inst->file_tag);
-                 add_string_to_buffer(buffer_lectura, contenido_leido);
+        // Enviar al Master
+        t_buffer *buffer_lectura = crear_buffer();
+        add_uint32_to_buffer(buffer_lectura, query_id);
+        add_string_to_buffer(buffer_lectura, inst->file_tag);
+        add_string_to_buffer(buffer_lectura, contenido_leido);
 
-                 t_paquete *paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
-                 enviar_paquete(paquete_lectura, socket_master);
+        t_paquete *paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
+        enviar_paquete(paquete_lectura, socket_master);
 
-                 free(contenido_leido);        // memoria_leer hace malloc del buffer
-                 free(buffer_lectura->stream); // Liberar el stream del buffer
-                 free(buffer_lectura);
-                 free(paquete_lectura);
-                 break;
+        log_info(worker_logger, "## Query <%d>: Instrucción realizada: <READ>", query_id);
+
+        free(contenido_leido);        // memoria_leer hace malloc del buffer
+        free(buffer_lectura->stream); // Liberar el stream del buffer
+        free(buffer_lectura);
+        free(paquete_lectura);
+        break;
 
     case INST_TAG:
 

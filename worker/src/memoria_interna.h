@@ -36,6 +36,7 @@ char* memoria_leer(uint32_t query_id, const char* file_tag, int direccion, int t
 
 // Mantenimiento
 void flush_file(const char* file_tag, uint32_t query_id);
+void flush_todas_las_paginas(uint32_t query_id);  // Flush de TODAS las páginas modificadas
 void liberar_paginas_file(const char* file_tag, uint32_t query_id);
 
 #endif
