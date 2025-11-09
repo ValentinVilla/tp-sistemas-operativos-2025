@@ -11,13 +11,6 @@ int BLOCK_SIZE = 128; // valor por defecto, se pisa con config
 int RETARDO_OPERACION;
 int RETARDO_ACCESO_BLOQUE;
 
-// DEFINICION GLOBALES BITMAP
-t_bitarray* g_bitmap;
-void* g_bitmap_mem;
-int g_bitmap_fd;
-int g_tamanio_bitmap;
-pthread_mutex_t g_bitmap_mutex = PTHREAD_MUTEX_INITIALIZER;
-
 void iniciar_storage(char *archivo_config)
 {
     storage_logger = log_create("storage.log", "Storage", 1, LOG_LEVEL_INFO);
@@ -126,7 +119,7 @@ void atender_worker(void *arg)
 
             if (!crear_archivo_en_files(query_id, nombreFile, tagFile))
             {
-                log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
+                //log_error(storage_logger, "##%d - Error al crear File:Tag %s:%s", query_id, nombreFile, tagFile);
                 enviar_respuesta(-1, socket_cliente, OP_CREATE_FILE);
                 free(nombreFile);
                 free(tagFile);
@@ -174,7 +167,7 @@ void atender_worker(void *arg)
 
             usleep(RETARDO_OPERACION * 1000);
 
-            if (!tag_file(query_id, nombreFile, tagOrigen, tagDestino))
+            if (!crear_tag(query_id, nombreFile, tagOrigen, tagDestino))
             {
                 log_error(storage_logger, "##%d - Error al crear Tag %s:%s", query_id, nombreFile, tagDestino);
                 enviar_respuesta(-1, socket_cliente, OP_TAG_FILE);
@@ -192,26 +185,25 @@ void atender_worker(void *arg)
             break;
         }
         case OP_COMMIT_TAG:
-            uint32_t query_id = extraer_uint32_de_buffer(buffer);
-            char *nombreFile = extraer_string_de_buffer(buffer);
-            char *tagFile = extraer_string_de_buffer(buffer);
+            /*
+             * ✅ Confirmar un Tag
+             * Recibe: File:Tag
+             * Pasos:
+             * 1. Validar que exista y no esté ya COMMITED.
+             * 2. Marcar como COMMITED en metadata.
+             * 3. Para cada bloque lógico:
+             *    - Calcular hash del contenido.
+             *    - Buscar si existe otro bloque con el mismo hash.
+             *    - Si existe, liberar bloque físico actual y apuntar al existente.
+             *    - Si no, agregar hash al archivo blocks_hash_index.config.
+             */
 
-            if (!commit_tag(query_id, nombreFile, tagFile))
-            {
-                log_error(storage_logger, "##%d - Error al commitear Tag %s:%s", query_id, nombreFile, tagFile);
-                enviar_respuesta(-1, socket_cliente, OP_COMMIT_TAG);
-                free(nombreFile);
-                free(tagFile);
-                break;
-            }
-            
-            enviar_respuesta(0, socket_cliente, OP_COMMIT_TAG);
+            // Enviamos el OK
+            enviar_respuesta(200, socket_cliente, OP_COMMIT_TAG);
 
-            free(nombreFile);
-            free(tagFile);    
             break;
 
-        case OP_WRITE_BLOCK:
+    case OP_WRITE_BLOCK:
             /*
              * ✍️ Escritura de bloque lógico
              * Recibe: File:Tag, número de bloque lógico, contenido.
@@ -224,14 +216,14 @@ void atender_worker(void *arg)
              */
             char *fileName = extraer_string_de_buffer(buffer);
             char *tagName    = extraer_string_de_buffer(buffer);
-            int direccion_base = extraer_int_de_buffer(buffer); // en bytes
-            int length = extraer_int_de_buffer(buffer);
+            int direccion_base = extraer_int_de_buffer(buffer); // en bytes (legacy) -> convertimos a nro de bloque
             char *contenido  = extraer_de_buffer(buffer); // contenido de 'length' bytes
 
-            // aplicar retardo de operacion (chequear)
-            // usleep(RETARDO_OPERACION * 1000);
+            int logical_block_index = 0;
+            if (direccion_base >= 0)
+                logical_block_index = direccion_base / BLOCK_SIZE;
 
-            bool ok = escribir_file_tag(0 /*query_id*/, fileName, tagName, (size_t)direccion_base, contenido, (size_t)length);
+            bool ok = escribir_file_tag(0 /*query_id*/, fileName, tagName, logical_block_index, contenido);
 
             free(fileName);
             free(tagName);
@@ -300,53 +292,4 @@ void enviar_respuesta(int respuesta, int socket_cliente, int tipo_operacion) {
     // Liberamos los recursos para evitar fugas de memoria
     free(buffer_resp);
     free(paquete_resp);
-}
-
-void liberar_bloque_fisico(int nro_bloque)
-{
-    char path_fisico[PATH_MAX];
-    snprintf(path_fisico, sizeof(path_fisico),
-             "%s/physical_blocks/block%04d.dat", PUNTO_MONTAJE, nro_bloque);
-
-    struct stat st;
-    if (stat(path_fisico, &st) == -1)
-    {
-        log_error(storage_logger, "Error al hacer stat() del bloque físico %d: %s",
-                  nro_bloque, strerror(errno));
-        return;
-    }
-
-    // Solo liberar si queda 1 link (el archivo físico en sí)
-    if (st.st_nlink > 1)
-    {
-        log_info(storage_logger,
-                 "Bloque físico %d sigue en uso (nlink=%ld). No se libera.",
-                 nro_bloque, st.st_nlink);
-        return;
-    }
-
-    // Borrar el archivo físico
-    if (unlink(path_fisico) == -1)
-    {
-        log_error(storage_logger, "Error al eliminar bloque físico %d: %s",
-                  nro_bloque, strerror(errno));
-        return;
-    }
-
-    // Actualizar bitmap
-    pthread_mutex_lock(&g_bitmap_mutex);
-
-    if (bitarray_test_bit(g_bitmap, nro_bloque))
-    {
-        bitarray_clean_bit(g_bitmap, nro_bloque);
-        msync(g_bitmap_mem, g_tamanio_bitmap, MS_SYNC);
-        log_info(storage_logger, "Bloque Físico Liberado y marcado libre: %d", nro_bloque);
-    }
-    else
-    {
-        log_warning(storage_logger,
-                    "Se intentó liberar el bloque %d, pero ya estaba libre.", nro_bloque);
-    }
-
-    pthread_mutex_unlock(&g_bitmap_mutex);
 }

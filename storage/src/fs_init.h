@@ -22,6 +22,7 @@
 // Funciones principales
 void inicializar_filesystem(char* fresh_start);
 
+
 void crear_directorio_si_no_existe(const char* path);
 void crear_bitmap_y_mmapear(const char* path, int cant_bloques);
 
@@ -30,7 +31,6 @@ void crear_estructura_inicial();
 void crear_initial_file();
 
 bool cargar_bitmap(char* path_bitmap, int cant_bloques, t_log* storage_logger);
-void sincronizar_bitmap();
 
 // Funciones de creación de archivos/bloques
 bool crear_bloque_fisico(const char* blockname);
