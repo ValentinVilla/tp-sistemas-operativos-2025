@@ -1,11 +1,5 @@
 #include "fs_init.h"
 
-t_bitarray* g_bitmap;
-void* g_bitmap_mem;
-int g_bitmap_fd;
-int g_tamanio_bitmap;
-pthread_mutex_t g_bitmap_mutex;
-
 void inicializar_filesystem(char* fresh_start) {
     if (strcmp(fresh_start, "TRUE") == 0) {
         log_info(storage_logger, "FRESH_START=TRUE - Limpiando y creando estructura inicial del File System.");
@@ -52,13 +46,22 @@ bool cargar_bitmap(char* path_bitmap, int cant_bloques, t_log* storage_logger){
     if (!g_bitmap) {
         log_error(storage_logger, "Error al crear bitarray desde archivo existente");
         munmap(g_bitmap_mem, g_tamanio_bitmap);
-        close(g_bitmap_fd);
+        //close(g_bitmap_fd);
         return false;
     }
 
     log_info(storage_logger, "Bitmap existente cargado correctamente");
-    close(g_bitmap_fd);
     return true;
+}
+void sincronizar_bitmap() {
+    if (!g_bitmap_mem) {
+        log_error(storage_logger, "No se puede sincronizar bitmap: memoria no mapeada");
+        return;
+    }
+
+    if (msync(g_bitmap_mem, g_tamanio_bitmap, MS_SYNC) == -1) {
+        log_error(storage_logger, "Error sincronizando bitmap: %s", strerror(errno));
+    }
 }
 
 void limpiar_directorio(const char* path) {
@@ -93,6 +96,7 @@ void limpiar_directorio(const char* path) {
 
     closedir(dir);
 }
+
 
 void crear_directorio_si_no_existe(const char* path) {
     struct stat st = {0};   // Estructura para obtener info del archivo/directorio

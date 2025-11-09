@@ -14,9 +14,13 @@
 #include "storage.h" //para el punto_montaje
 #include <math.h>
 #include "utils/utils.h" 
+#include "storage.h"
+#include <commons/crypto.h>
+#include <sys/mman.h>
 
 void listar_archivos_y_tags();
 bool existe_archivo(char* file, char* tag);
+char *calcular_hash_bloque(const char *path_bloque);
 
 bool estado_tag_es(const char* fileName, const char* tagName, const char* estado_esperado);
 
@@ -37,9 +41,10 @@ int buscar_bloque_por_direccion(const char* fileName, const char* tagName, size_
 // retorno: >=0 bytes restantes; negativos en caso de error
 int espacio_restante_desde_bloque(FILE* f, int offset);
 
-bool crear_archivo_en_files(int query_id, const char* fileName, const char* tagName);
-bool truncar_file_tag(int query_id, const char *fileName, const char *tagName, int nuevo_tamanio);
-bool tag_file(int query_id, const char* fileName, const char* tagOrigen, const char* tagDestino);
+bool crear_archivo_en_files(uint32_t query_id, const char* fileName, const char* tagName);
+bool truncar_file_tag(uint32_t query_id, const char *fileName, const char *tagName, int nuevo_tamanio);
+bool tag_file(uint32_t query_id, const char* fileName, const char* tagOrigen, const char* tagDestino);
+bool commit_tag(uint32_t query_id, const char* fileName, const char* tag_file);
 
 // Debug: muestra la relacion entre bloques logicos y fisicos y el bitmap
 // Imprime por consola y en logs el mapping y el bitmap (vertical)
@@ -51,6 +56,4 @@ void debug_mostrar_info_bloques(void);
 // - copiar el archivo y escribirlo en otro bloque si el bloque fisico esta referenciado por otros hardlinks
 // Retorna true si la operacion fue exitosa, false en caso de error.
 bool escribir_file_tag(int query_id, const char* fileName, const char* tagName, size_t direccionBase, const char* contenido, size_t contenido_len);
-
-
-#endif /* FS_H */
+#endif 
