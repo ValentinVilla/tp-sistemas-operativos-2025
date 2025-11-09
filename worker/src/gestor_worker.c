@@ -241,7 +241,7 @@ void procesar_interrupciones_master()
 
                 // Respondemos con PC actual por el MISMO socket de interrupciones
                 t_buffer *buffer_respuesta = crear_buffer();
-                add_int_to_buffer(buffer_respuesta, pc_actual);
+                add_int_to_buffer(buffer_respuesta, pc_actual+1);
 
                 t_paquete *paquete_respuesta = crear_paquete(RESPUESTA_DESALOJO, buffer_respuesta);
                 enviar_paquete(paquete_respuesta, socket_master_interrupt);
@@ -373,6 +373,10 @@ void ejecutar_query(void *arg)
 
     for (int i = pc_inicial; i < total_lineas && sigue_ejecutando; i++)
     {
+        pthread_mutex_lock(&mx_ejecucion);
+        pc_actual = i;
+        pthread_mutex_unlock(&mx_ejecucion);
+
         // FETCH de la instrucción
         log_info(worker_logger, "## Query <%d>: FETCH - Program Counter: <%d> - <%s>",
                  query_id, i, lineas[i]);
@@ -544,7 +548,7 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         break;
 
     case INST_WRITE:
-                 query_id, inst->file_tag, inst->direccion_base, inst->contenido);
+         
 
                  memoria_escribir(query_id, inst->file_tag, inst->direccion_base, inst->contenido);
                  // faltan cosas dentro de esta funcion (esa funcion la estaba)
@@ -552,8 +556,6 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
                  break;
 
     case INST_READ:
-
-                 query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
 
                  // leemos
                  char *contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
@@ -580,8 +582,6 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
                  break;
 
     case INST_TAG:
-
-                 query_id, inst->file_tag, inst->file_tag_destino);
 
                  t_buffer *buffer_tag = crear_buffer();
 
