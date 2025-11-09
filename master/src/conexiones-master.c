@@ -113,42 +113,106 @@ void atender_conexion(int socket)
             free(un_buffer);
             break;
         }
-        case HANDSHAKE_WORKER:
+        case HANDSHAKE_WORKER:  // Mantener para compatibilidad
+        case HANDSHAKE_WORKER_DISPATCH:
         {
-             un_buffer = recv_buffer(socket);
+            un_buffer = recv_buffer(socket);
 
-            // para probar que llegue todo bien
             char *archivo_worker = extraer_string_de_buffer(un_buffer);
             int identificador = extraer_int_de_buffer(un_buffer);
 
             if (!un_buffer)
             {
-                log_error(master_logger, "Error al recibir buffer HANDSHAKE del Worker");
+                log_error(master_logger, "Error al recibir buffer HANDSHAKE_DISPATCH del Worker");
                 break;
             }
-            worker = malloc(sizeof(t_worker));
-            worker->id = identificador;
-            worker->ocupado = false;
-            worker->query_id = -1;  // -1 indica que no tiene query asignada
-            worker->socket_fd = socket;
-            
-            // Agregar worker a la lista
+
+            // Buscar si ya existe un worker con este ID (segunda conexión)
             pthread_mutex_lock(&mx_workers);
-            list_add(workers_conectados, worker);
-            int cant_workers = list_size(workers_conectados);
-            pthread_mutex_unlock(&mx_workers);
+            t_worker* worker_existente = NULL;
 
-            log_info(master_logger, "## Se conecta el Worker %d - Cantidad total de Workers: %d", identificador, cant_workers);
+            for (int i = 0; i < list_size(workers_conectados); i++) {
+                t_worker* w = list_get(workers_conectados, i);
+                if (w->id == identificador) {
+                    worker_existente = w;
+                    break;
+                }
+            }
 
-            // Intentar planificar queries pendientes cuando se conecta un nuevo worker
-            if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0) {
-                planificar_fifo();
-            } else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0) {
-                planificar_prioridades();
+            if (worker_existente != NULL) {
+                // Es la segunda conexión (DISPATCH), actualizar socket existente
+                worker_existente->socket_dispatch = socket;
+                worker = worker_existente;
+                pthread_mutex_unlock(&mx_workers);
+
+                log_info(master_logger, "## Socket DISPATCH conectado para Worker %d", identificador);
+            } else {
+                // Es la primera conexión, crear nuevo worker
+                worker = malloc(sizeof(t_worker));
+                worker->id = identificador;
+                worker->ocupado = false;
+                worker->query_id = -1;
+                worker->socket_dispatch = socket;
+                worker->socket_interrupt = -1;  // Aún no conectado
+
+                list_add(workers_conectados, worker);
+                int cant_workers = list_size(workers_conectados);
+                pthread_mutex_unlock(&mx_workers);
+
+                log_info(master_logger, "## Se conecta el Worker %d - Socket DISPATCH - Total Workers: %d",
+                         identificador, cant_workers);
             }
 
             log_info(master_logger, "Archivo Worker: %s", archivo_worker);
-            log_info(master_logger, "Identificador: %d", identificador);
+            free(un_buffer);
+            break;
+        }
+
+        case HANDSHAKE_WORKER_INTERRUPT:
+        {
+            un_buffer = recv_buffer(socket);
+
+            char *archivo_worker = extraer_string_de_buffer(un_buffer);
+            int identificador = extraer_int_de_buffer(un_buffer);
+
+            if (!un_buffer)
+            {
+                log_error(master_logger, "Error al recibir buffer HANDSHAKE_INTERRUPT del Worker");
+                break;
+            }
+
+            // Buscar el worker por ID y asignarle el socket de interrupciones
+            pthread_mutex_lock(&mx_workers);
+            t_worker* worker_existente = NULL;
+
+            for (int i = 0; i < list_size(workers_conectados); i++) {
+                t_worker* w = list_get(workers_conectados, i);
+                if (w->id == identificador) {
+                    worker_existente = w;
+                    break;
+                }
+            }
+
+            if (worker_existente != NULL) {
+                worker_existente->socket_interrupt = socket;
+                worker = worker_existente;
+                int cant_workers = list_size(workers_conectados);
+                pthread_mutex_unlock(&mx_workers);
+
+                log_info(master_logger, "## Socket INTERRUPT conectado para Worker %d - Total Workers: %d", identificador, cant_workers);
+
+                // Ahora que ambos sockets están conectados, intentar planificar
+                if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0) {
+                    planificar_fifo();
+                } else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0) {
+                    planificar_prioridades();
+                }
+            } else {
+                pthread_mutex_unlock(&mx_workers);
+                log_error(master_logger, "Worker %d intentó conectar socket INTERRUPT sin haber conectado DISPATCH primero",
+                          identificador);
+            }
+
             free(un_buffer);
             break;
         }
@@ -325,7 +389,7 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
             t_buffer *un_buffer = crear_buffer();
             add_int_to_buffer(un_buffer, query->query_id);
             t_paquete *un_paquete = crear_paquete(AVISO_FINALIZACION, un_buffer);
-            enviar_paquete(un_paquete, w->socket_fd);
+            enviar_paquete(un_paquete, w->socket_interrupt);  // Usar socket INTERRUPT
             free(un_buffer);
             free(un_paquete);
             

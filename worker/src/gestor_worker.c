@@ -3,7 +3,8 @@
 // VARIABLES GLOBALES
 t_log *worker_logger;
 t_config *worker_config;
-int socket_master;
+int socket_master;          // Socket para EJECUTAR_QUERY (dispatch)
+int socket_master_interrupt; // Socket para interrupciones (DESALOJAR_QUERY, AVISO_FINALIZACION)
 int socket_storage;
 
 // CONFIG MASTER
@@ -157,23 +158,135 @@ void conectar_al_master()
 
     if (socket_master == -1)
     {
-        log_error(worker_logger, "Error al conectar con el Master");
+        log_error(worker_logger, "Error al conectar con el Master (dispatch)");
         exit(EXIT_FAILURE);
     }
 
-    // Enviar HANDSHAKE_WORKER
+    // Enviar HANDSHAKE_WORKER_DISPATCH
     t_buffer *buffer = crear_buffer();
     add_string_to_buffer(buffer, archivo_config);
     add_int_to_buffer(buffer, worker_id);
 
-    t_paquete *paquete = crear_paquete(HANDSHAKE_WORKER, buffer);
+    t_paquete *paquete = crear_paquete(HANDSHAKE_WORKER_DISPATCH, buffer);
     enviar_paquete(paquete, socket_master);
 
-    log_info(worker_logger, "Conexión al Master exitosa. Worker ID: %d", worker_id);
+    log_info(worker_logger, "Conexión DISPATCH al Master exitosa. Worker ID: %d", worker_id);
 
     free(buffer);
     free(paquete);
 }
+
+void conectar_al_master_interrupt()
+{
+    socket_master_interrupt = crear_conexion(worker_logger, "Worker", IP_MASTER, PUERTO_MASTER);
+
+    if (socket_master_interrupt == -1)
+    {
+        log_error(worker_logger, "Error al conectar con el Master (interrupt)");
+        exit(EXIT_FAILURE);
+    }
+
+    // Enviar HANDSHAKE_WORKER_INTERRUPT
+    t_buffer *buffer = crear_buffer();
+    add_string_to_buffer(buffer, archivo_config);
+    add_int_to_buffer(buffer, worker_id);
+
+    t_paquete *paquete = crear_paquete(HANDSHAKE_WORKER_INTERRUPT, buffer);
+    enviar_paquete(paquete, socket_master_interrupt);
+
+    log_info(worker_logger, "Conexión INTERRUPT al Master exitosa. Worker ID: %d", worker_id);
+
+    free(buffer);
+    free(paquete);
+}
+// Wrapper para crear el hilo de interrupciones
+void* hilo_procesar_interrupciones_master(void* arg)
+{
+    procesar_interrupciones_master();
+    return NULL;
+}
+
+// Hilo que escucha SOLO interrupciones en socket_master_interrupt
+void procesar_interrupciones_master()
+{
+    op_code mensaje;
+
+    while (1)
+    {
+        if (recv(socket_master_interrupt, &mensaje, sizeof(op_code), 0) <= 0)
+        {
+            log_error(worker_logger, "Conexión INTERRUPT con Master perdida");
+            break;
+        }
+
+        switch (mensaje)
+        {
+        case DESALOJAR_QUERY:
+        {
+            t_buffer *buffer = recv_buffer(socket_master_interrupt);
+
+            if (!buffer)
+            {
+                log_error(worker_logger, "Error al recibir buffer DESALOJAR_QUERY");
+                break;
+            }
+
+            uint32_t query_id = extraer_uint32_de_buffer(buffer);
+
+            pthread_mutex_lock(&mx_ejecucion);
+
+            if (ejecutando_query && query_actual_id == query_id)
+            {
+                log_info(worker_logger, "## Query <%d>: Desalojada por pedido del Master", query_id);
+
+                // Respondemos con PC actual por el MISMO socket de interrupciones
+                t_buffer *buffer_respuesta = crear_buffer();
+                add_int_to_buffer(buffer_respuesta, pc_actual);
+
+                t_paquete *paquete_respuesta = crear_paquete(RESPUESTA_DESALOJO, buffer_respuesta);
+                enviar_paquete(paquete_respuesta, socket_master_interrupt);
+
+                // Marcar como no ejecutando para que ejecutar_query() se detenga
+                ejecutando_query = false;
+
+                free(buffer_respuesta);
+                free(paquete_respuesta);
+            }
+
+            pthread_mutex_unlock(&mx_ejecucion);
+
+            free(buffer);
+            break;
+        }
+
+        case AVISO_FINALIZACION:
+        {
+            t_buffer *buffer = recv_buffer(socket_master_interrupt);
+
+            uint32_t query_id = extraer_int_de_buffer(buffer);
+
+            pthread_mutex_lock(&mx_ejecucion);
+
+            if (ejecutando_query && query_actual_id == query_id)
+            {
+                log_info(worker_logger, "Query %d: Cancelada por Master", query_id);
+                ejecutando_query = false;
+            }
+
+            pthread_mutex_unlock(&mx_ejecucion);
+
+            free(buffer);
+            break;
+        }
+
+        default:
+            log_warning(worker_logger, "Mensaje inesperado en socket INTERRUPT: %d", mensaje);
+            break;
+        }
+    }
+}
+
+// Hilo principal: escucha SOLO EJECUTAR_QUERY en socket_master
 void procesar_mensajes_master()
 {
     op_code mensaje;
@@ -182,7 +295,7 @@ void procesar_mensajes_master()
     {
         if (recv(socket_master, &mensaje, sizeof(op_code), 0) <= 0)
         {
-            log_error(worker_logger, "Conexión con Master perdida");
+            log_error(worker_logger, "Conexión DISPATCH con Master perdida");
             break;
         }
 
@@ -205,84 +318,24 @@ void procesar_mensajes_master()
             log_info(worker_logger, "## Query %d: Se recibe la Query. El path de operaciones es: %s",
                      query_id, path_query);
 
-            // Iniciar ejecución en hilo separado
-            pthread_t hilo_ejecucion;
-
-            // Crear estructura para pasar datos al hilo
-
+            // Crear estructura para pasar datos
             datos_query_t *datos = malloc(sizeof(datos_query_t));
             datos->query_id = query_id;
             datos->path_query = strdup(path_query);
             datos->pc_inicial = pc_inicial;
 
-            pthread_create(&hilo_ejecucion, NULL, (void *)ejecutar_query, datos);
-            pthread_detach(hilo_ejecucion);
+            // Ejecutar bloqueantemente
+            // Mientras se ejecuta, el hilo de interrupciones puede recibir DESALOJAR_QUERY
+            // y cambiar ejecutando_query a false
+            ejecutar_query(datos);
 
             free(path_query);
             free(buffer);
             break;
         }
 
-        case DESALOJAR_QUERY:
-        {
-            t_buffer *buffer = recv_buffer(socket_master);
-
-            if (!buffer)
-            {
-                log_error(worker_logger, "Error al recibir buffer DESALOJAR_QUERY");
-                break;
-            }
-
-            uint32_t query_id = extraer_uint32_de_buffer(buffer);
-
-            pthread_mutex_lock(&mx_ejecucion);
-
-            if (ejecutando_query && query_actual_id == query_id)
-            {
-                log_info(worker_logger, "## Query <%d>: Desalojada por pedido del Master", query_id);
-
-                // Respondemoss con PC actual
-                t_buffer *buffer_respuesta = crear_buffer();
-                add_int_to_buffer(buffer_respuesta, pc_actual);
-
-                t_paquete *paquete_respuesta = crear_paquete(RESPUESTA_DESALOJO, buffer_respuesta);
-                enviar_paquete(paquete_respuesta, socket_master);
-
-                // Marcar como no ejecutando
-                ejecutando_query = false;
-
-                free(buffer_respuesta);
-                free(paquete_respuesta);
-            }
-
-            pthread_mutex_unlock(&mx_ejecucion);
-
-            free(buffer);
-            break;
-        }
-
-        case AVISO_FINALIZACION:
-        {
-            t_buffer *buffer = recv_buffer(socket_master);
-
-            uint32_t query_id = extraer_int_de_buffer(buffer);
-
-            pthread_mutex_lock(&mx_ejecucion);
-
-            if (ejecutando_query && query_actual_id == query_id)
-            {
-                log_info(worker_logger, "Query %d: Cancelada por Master", query_id);
-                ejecutando_query = false;
-            }
-
-            pthread_mutex_unlock(&mx_ejecucion);
-
-            free(buffer);
-            break;
-        }
-
         default:
-            log_warning(worker_logger, "Mensaje desconocido recibido del Master: %d", mensaje);
+            log_warning(worker_logger, "Mensaje inesperado en socket DISPATCH: %d (solo se esperaba EJECUTAR_QUERY)", mensaje);
             break;
         }
     }
