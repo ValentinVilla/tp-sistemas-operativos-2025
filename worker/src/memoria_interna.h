@@ -13,18 +13,25 @@
 
 // Estructura para cada página cargada en memoria
 typedef struct {
-    char* file_tag;         // Ejemplo: "MATERIAS:BASE"
-    int pagina;             // número de página lógica dentro del File:Tag
-    int marco;              // número de marco físico en memoria interna
+    int numero_pagina;      // Nro de página lógica (0, 1, 2...)
+    int marco;              // Nro de marco físico donde está cargada
     bool modificado;        
-    bool uso;               // bit de uso (para CLOCK-M)
-    uint64_t timestamp;     // último acceso (para LRU)
-} entrada_pagina_t;
+    bool uso;               
+    uint64_t timestamp;     // Para LRU
+} pagina_t;
+
+
+typedef struct {
+    char* file_tag;         // Identificador "MATERIAS:BASE"
+    t_list* tabla_paginas;  // Lista de pagina_t*
+} archivo_en_memoria_t;
+
 
 // GLOBALES de memoria
 extern void* memoria_interna;
 extern int cant_marcos;
-extern t_list* tabla_paginas;   // lista de entrada_pagina_t*
+extern t_list* lista_archivos;  // Lista de archivo_en_memoria_t*
+extern pagina_t** vector_de_marcos;
 
 // Inicialización
 void memoria_inicializar();

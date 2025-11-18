@@ -3,7 +3,7 @@
 // VARIABLES GLOBALES
 t_log *worker_logger;
 t_config *worker_config;
-int socket_master;          // Socket para EJECUTAR_QUERY (dispatch)
+int socket_master;           // Socket para EJECUTAR_QUERY (dispatch)
 int socket_master_interrupt; // Socket para interrupciones (DESALOJAR_QUERY, AVISO_FINALIZACION)
 int socket_storage;
 
@@ -200,7 +200,7 @@ void conectar_al_master_interrupt()
     free(paquete);
 }
 // Wrapper para crear el hilo de interrupciones
-void* hilo_procesar_interrupciones_master(void* arg)
+void *hilo_procesar_interrupciones_master(void *arg)
 {
     procesar_interrupciones_master();
     return NULL;
@@ -252,7 +252,7 @@ void procesar_interrupciones_master()
 
                 // Respondemos con PC actual por el MISMO socket de interrupciones
                 t_buffer *buffer_respuesta = crear_buffer();
-                add_int_to_buffer(buffer_respuesta, pc_actual+1);
+                add_int_to_buffer(buffer_respuesta, pc_actual + 1);
 
                 t_paquete *paquete_respuesta = crear_paquete(RESPUESTA_DESALOJO, buffer_respuesta);
                 enviar_paquete(paquete_respuesta, socket_master_interrupt);
@@ -511,7 +511,6 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         }
 
         log_info(worker_logger, "## Query <%d>: Instrucción realizada: <CREATE>", query_id);
-        
 
         free(file_tag_copy);
         free(buffer);
@@ -592,63 +591,63 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
 
     case INST_TAG:
 
-                 t_buffer *buffer_tag = crear_buffer();
+        t_buffer *buffer_tag = crear_buffer();
 
-                 // Hacer copias para no modificar los originales
-                 char *file_tag_copy_origen = strdup(inst->file_tag);
-                 char *file_tag_copy_destino = strdup(inst->file_tag_destino);
+        // Hacer copias para no modificar los originales
+        char *file_tag_copy_origen = strdup(inst->file_tag);
+        char *file_tag_copy_destino = strdup(inst->file_tag_destino);
 
-                 char *nombreFile_origen = strtok(file_tag_copy_origen, ":");
-                 char *tagFile_origen = strtok(NULL, ":");
+        char *nombreFile_origen = strtok(file_tag_copy_origen, ":");
+        char *tagFile_origen = strtok(NULL, ":");
 
-                 char *nombreFile_destino = strtok(file_tag_copy_destino, ":");
-                 char *tagFile_destino = strtok(NULL, ":");
+        char *nombreFile_destino = strtok(file_tag_copy_destino, ":");
+        char *tagFile_destino = strtok(NULL, ":");
 
-                 // Validar que el File origen y destino sean el mismo
-                 if (strcmp(nombreFile_origen, nombreFile_destino) != 0)
-                 {
-                     char mensaje_error[256];
-                     snprintf(mensaje_error, sizeof(mensaje_error),
-                              "Error en TAG: No se puede copiar entre Files diferentes (%s -> %s)",
-                              nombreFile_origen, nombreFile_destino);
-                     log_error(worker_logger, "Query %d: %s", query_id, mensaje_error);
-                     finalizar_query_con_error(query_id, mensaje_error);
+        // Validar que el File origen y destino sean el mismo
+        if (strcmp(nombreFile_origen, nombreFile_destino) != 0)
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en TAG: No se puede copiar entre Files diferentes (%s -> %s)",
+                     nombreFile_origen, nombreFile_destino);
+            log_error(worker_logger, "Query %d: %s", query_id, mensaje_error);
+            finalizar_query_con_error(query_id, mensaje_error);
 
-                     free(file_tag_copy_origen);
-                     free(file_tag_copy_destino);
-                     break;
-                 }
+            free(file_tag_copy_origen);
+            free(file_tag_copy_destino);
+            break;
+        }
 
-                 add_uint32_to_buffer(buffer_tag, query_id);
-                 add_string_to_buffer(buffer_tag, nombreFile_origen);
-                 add_string_to_buffer(buffer_tag, tagFile_origen);
-                 add_string_to_buffer(buffer_tag, tagFile_destino);
+        add_uint32_to_buffer(buffer_tag, query_id);
+        add_string_to_buffer(buffer_tag, nombreFile_origen);
+        add_string_to_buffer(buffer_tag, tagFile_origen);
+        add_string_to_buffer(buffer_tag, tagFile_destino);
 
-                 t_paquete *paquete_tag = crear_paquete(OP_TAG_FILE, buffer_tag);
-                 enviar_paquete(paquete_tag, socket_storage);
+        t_paquete *paquete_tag = crear_paquete(OP_TAG_FILE, buffer_tag);
+        enviar_paquete(paquete_tag, socket_storage);
 
-                 // Esperar respuesta del Storage
-                 if (!recibir_respuesta_storage(query_id, OP_TAG_FILE))
-                 {
-                     char mensaje_error[256];
-                     snprintf(mensaje_error, sizeof(mensaje_error),
-                              "Error en operación TAG de %s a %s",
-                              inst->file_tag, inst->file_tag_destino);
-                     finalizar_query_con_error(query_id, mensaje_error);
+        // Esperar respuesta del Storage
+        if (!recibir_respuesta_storage(query_id, OP_TAG_FILE))
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en operación TAG de %s a %s",
+                     inst->file_tag, inst->file_tag_destino);
+            finalizar_query_con_error(query_id, mensaje_error);
 
-                     free(file_tag_copy_origen);
-                     free(file_tag_copy_destino);
-                     free(buffer_tag);
-                     free(paquete_tag);
-                     break;
-                 }
+            free(file_tag_copy_origen);
+            free(file_tag_copy_destino);
+            free(buffer_tag);
+            free(paquete_tag);
+            break;
+        }
 
-                 log_info(worker_logger, "## Query <%d>: Instrucción realizada: <TAG>", query_id);
-                 free(file_tag_copy_origen);
-                 free(file_tag_copy_destino);
-                 free(buffer_tag);
-                 free(paquete_tag);
-                 break;
+        log_info(worker_logger, "## Query <%d>: Instrucción realizada: <TAG>", query_id);
+        free(file_tag_copy_origen);
+        free(file_tag_copy_destino);
+        free(buffer_tag);
+        free(paquete_tag);
+        break;
 
     case INST_COMMIT:
 
