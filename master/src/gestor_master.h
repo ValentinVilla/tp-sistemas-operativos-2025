@@ -44,10 +44,11 @@ extern char* LOG_LEVEL;
 //estructuras
 
 typedef struct {
-    int id;            //lo pasa el worker al conectar
-    int socket_fd;     //socket con ese worker
-    bool ocupado;      //true si está ejecutando una query
-    uint32_t query_id;      //id de la query que está corriendo o -1
+    int id;                  //lo pasa el worker al conectar
+    int socket_dispatch;     //socket para EJECUTAR_QUERY
+    int socket_interrupt;    //socket para DESALOJAR_QUERY y AVISO_FINALIZACION
+    bool ocupado;            //true si está ejecutando una query
+    uint32_t query_id;       //id de la query que está corriendo o -1
 } t_worker;
 
 typedef struct {

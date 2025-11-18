@@ -1,149 +1,240 @@
 #include "memoria_interna.h"
 
 // GLOBALES
-void* memoria_interna = NULL;
+void *memoria_interna = NULL;
 int cant_marcos = 0;
-t_list* tabla_paginas;   // lista de entrada_pagina_t*
 pthread_mutex_t mx_memoria;
+t_list *lista_archivos;
+pagina_t **vector_de_marcos;
 int puntero_clock = 0;
 
 // ======================
 // Inicialización
 // ======================
-void memoria_inicializar() {
+void memoria_inicializar()
+{
     memoria_interna = malloc(TAM_MEMORIA);
+    if (!memoria_interna)
+    {
+        log_error(worker_logger, "Fallo malloc de memoria interna");
+        exit(EXIT_FAILURE);
+    }
+
     cant_marcos = TAM_MEMORIA / BLOCK_SIZE;
-    tabla_paginas = list_create();
+
+    lista_archivos = list_create();
+    vector_de_marcos = calloc(cant_marcos, sizeof(pagina_t *)); // apunta a la pagina que esta ocupando el marco[i]
+
     pthread_mutex_init(&mx_memoria, NULL);
     puntero_clock = 0;
 
-    log_info(worker_logger, "Memoria interna inicializada: %d bytes, %d marcos de %d bytes",
-             TAM_MEMORIA, cant_marcos, BLOCK_SIZE);
+    log_info(worker_logger, "Memoria interna inicializada: %d bytes, %d marcos. Esquema: Tabla por Archivo.",
+             TAM_MEMORIA, cant_marcos);
 }
 
-void memoria_destruir() {
-    for (int i = 0; i < list_size(tabla_paginas); i++) {
-        entrada_pagina_t* e = list_get(tabla_paginas, i);
-        free(e->file_tag);
-        free(e);
-    }
-    list_destroy(tabla_paginas);
+void memoria_destruir()
+{
     free(memoria_interna);
+    free(vector_de_marcos);
+
+    for (int i = 0; i < list_size(lista_archivos); i++)
+    {
+        archivo_en_memoria_t *arch = list_get(lista_archivos, i);
+        // Liberar cada página
+        list_destroy_and_destroy_elements(arch->tabla_paginas, free);
+        free(arch->file_tag);
+        free(arch);
+    }
+    list_destroy(lista_archivos);
     pthread_mutex_destroy(&mx_memoria);
 }
 
 // ======================
 // Helpers
 // ======================
-static uint64_t timestamp_now() {
+static uint64_t timestamp_now()
+{
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    return (uint64_t) tv.tv_sec * 1000 + tv.tv_usec / 1000; // ms
+    return (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000; // ms
 }
 
-// Busca entrada en tabla
-static entrada_pagina_t* buscar_pagina(const char* file_tag, int num_pagina) {
-    for (int i = 0; i < list_size(tabla_paginas); i++) {
-        entrada_pagina_t* e = list_get(tabla_paginas, i);
-        if (strcmp(e->file_tag, file_tag) == 0 && e->pagina == num_pagina) {
-            return e;
+// Busca la estructura administrativa de un archivo
+static archivo_en_memoria_t *buscar_archivo(const char *file_tag)
+{
+    for (int i = 0; i < list_size(lista_archivos); i++)
+    {
+        archivo_en_memoria_t *arch = list_get(lista_archivos, i);
+        if (strcmp(arch->file_tag, file_tag) == 0)
+        {
+            return arch;
         }
     }
     return NULL;
 }
 
+// Busca una página DENTRO de la tabla de un archivo específico
+static pagina_t *buscar_pagina(const char *file_tag, int num_pagina)
+{
+    archivo_en_memoria_t *archivo = buscar_archivo(file_tag);
+    if (!archivo)
+        return NULL;
+
+    for (int i = 0; i < list_size(archivo->tabla_paginas); i++)
+    {
+        pagina_t *p = list_get(archivo->tabla_paginas, i);
+        if (p->numero_pagina == num_pagina)
+        {
+            return p;
+        }
+    }
+    return NULL;
+}
+
+// Encuentra el nombre del archivo dueño de una página (buscando inversamente)
+// Necesario para logs y flush cuando solo tenemos el puntero a pagina_t desde el vector de marcos
+static char *obtener_nombre_archivo_de_pagina(pagina_t *victima)
+{
+    for (int i = 0; i < list_size(lista_archivos); i++)
+    {
+        archivo_en_memoria_t *arch = list_get(lista_archivos, i);
+        for (int j = 0; j < list_size(arch->tabla_paginas); j++)
+        {
+            if (list_get(arch->tabla_paginas, j) == victima)
+            {
+                return arch->file_tag;
+            }
+        }
+    }
+    return "DESCONOCIDO";
+}
 // ======================
 // Algoritmos de Reemplazo
 // ======================
-static entrada_pagina_t* seleccionar_victima_LRU() {
-    entrada_pagina_t* victima = list_get(tabla_paginas, 0);
-    for (int i = 1; i < list_size(tabla_paginas); i++) {
-        entrada_pagina_t* e = list_get(tabla_paginas, i);
-        if (e->timestamp < victima->timestamp) {
-            victima = e;
+static int seleccionar_marco_victima_LRU()
+{
+    int marco_victima = -1;
+    uint64_t min_ts = UINT64_MAX;
+
+    for (int i = 0; i < cant_marcos; i++)
+    {
+        if (vector_de_marcos[i] != NULL)
+        { // Si el marco está ocupado
+            if (vector_de_marcos[i]->timestamp < min_ts)
+            {
+                min_ts = vector_de_marcos[i]->timestamp;
+                marco_victima = i;
+            }
         }
     }
-    return victima;
+    return marco_victima;
 }
 
-static entrada_pagina_t* seleccionar_victima_CLOCKM() {
-    int total = list_size(tabla_paginas);
-    entrada_pagina_t* candidato = NULL;
-    int vueltas = 0;
+static int seleccionar_marco_victima_CLOCKM()
+{
+    // Paso 1: (0, 0) sin modificar
+    for (int i = 0; i < cant_marcos; i++)
+    {
+        int idx = (puntero_clock + i) % cant_marcos;
+        pagina_t *p = vector_de_marcos[idx];
 
-    while (vueltas < 2) {
-        entrada_pagina_t* e = list_get(tabla_paginas, puntero_clock);
+        if (p == NULL)
+            continue; // Marco vacío (no debería pasar si llegamos acá)
 
-        if (!e->uso && !e->modificado) {
-            // Caso ideal: uso=0 y modificado=0, retornamos inmediatamente
-            int victima_idx = puntero_clock;
-            puntero_clock = (puntero_clock + 1) % total;
-            return list_get(tabla_paginas, victima_idx);
-        }
-
-        if (!e->uso && e->modificado) {
-            // Candidato posible (uso=0, modificado=1)
-            // Guardar el primero que encontremos, pero seguir buscando
-            if (candidato == NULL) {
-                candidato = e;
-            }
-        }
-
-        if (e->uso) {
-            // Si uso=1, bajarlo a 0 y continuar
-            e->uso = false;
-        }
-
-        // Avanzar el puntero
-        puntero_clock = (puntero_clock + 1) % total;
-
-        // Si completamos una vuelta completa
-        if (puntero_clock == 0) {
-            vueltas++;
-            // Si ya tenemos un candidato (0,1) y dimos una vuelta, retornarlo
-            if (candidato != NULL) {
-                return candidato;
-            }
+        if (!p->uso && !p->modificado)
+        {
+            puntero_clock = (idx + 1) % cant_marcos;
+            return idx;
         }
     }
 
-    // Si después de 2 vueltas no encontramos nada (no debería pasar),
-    // retornar el candidato o la primera página
-    return candidato != NULL ? candidato : list_get(tabla_paginas, 0);
+    // Paso 2: (0, 1) bajando uso
+    for (int i = 0; i < cant_marcos; i++)
+    {
+        int idx = (puntero_clock + i) % cant_marcos;
+        pagina_t *p = vector_de_marcos[idx];
+
+        if (p == NULL)
+            continue;
+
+        if (!p->uso && p->modificado)
+        {
+            puntero_clock = (idx + 1) % cant_marcos;
+            return idx;
+        }
+        if (p->uso)
+            p->uso = false;
+    }
+
+    // Paso 3: (0, 0) de nuevo
+    for (int i = 0; i < cant_marcos; i++)
+    {
+        int idx = (puntero_clock + i) % cant_marcos;
+        pagina_t *p = vector_de_marcos[idx];
+        if (p == NULL)
+            continue;
+
+        if (!p->uso && !p->modificado)
+        {
+            puntero_clock = (idx + 1) % cant_marcos;
+            return idx;
+        }
+    }
+
+    // Paso 4: (0, 1) de nuevo
+    for (int i = 0; i < cant_marcos; i++)
+    {
+        int idx = (puntero_clock + i) % cant_marcos;
+        pagina_t *p = vector_de_marcos[idx];
+        if (p == NULL)
+            continue;
+
+        if (!p->uso && p->modificado)
+        {
+            puntero_clock = (idx + 1) % cant_marcos;
+            return idx;
+        }
+    }
+
+    return puntero_clock;
 }
 
 // Selección según config
-static entrada_pagina_t* seleccionar_victima() {
-    if (strcmp(ALGORITMO_REEMPLAZO, "LRU") == 0) {
-        return seleccionar_victima_LRU();
+static int seleccionar_marco_victima()
+{
+    if (strcmp(ALGORITMO_REEMPLAZO, "LRU") == 0)
+    {
+        return seleccionar_marco_victima_LRU();
     }
-    return seleccionar_victima_CLOCKM();
+    return seleccionar_marco_victima_CLOCKM();
 }
 
 // ======================
 // Comunicación con Storage
 // ======================
-static bool enviar_pagina_storage(const char* file_tag, int num_pagina, void* origen) {
+static bool enviar_pagina_storage(const char *file_tag, int num_pagina, void *origen)
+{
     // Parsear file_tag "MATERIAS:BASE" -> "MATERIAS" y "BASE"
-    char* file_tag_copy = strdup(file_tag);
-    char* nombreFile = strtok(file_tag_copy, ":");
-    char* tagFile = strtok(NULL, ":");
+    char *file_tag_copy = strdup(file_tag);
+    char *nombreFile = strtok(file_tag_copy, ":");
+    char *tagFile = strtok(NULL, ":");
 
-    if (!nombreFile || !tagFile) {
+    if (!nombreFile || !tagFile)
+    {
         log_error(worker_logger, "Error: file_tag inválido '%s'", file_tag);
         free(file_tag_copy);
         return false;
     }
 
     // Crear buffer con: nombreFile, tagFile, num_bloque, contenido
-    t_buffer* buffer = crear_buffer();
+    t_buffer *buffer = crear_buffer();
     add_string_to_buffer(buffer, nombreFile);
     add_string_to_buffer(buffer, tagFile);
-    add_int_to_buffer(buffer, num_pagina);  // número de bloque lógico
-    add_to_buffer(buffer, origen, BLOCK_SIZE);  // contenido del bloque
+    add_int_to_buffer(buffer, num_pagina);     // número de bloque lógico
+    add_to_buffer(buffer, origen, BLOCK_SIZE); // contenido del bloque
 
     // Enviar OP_WRITE_BLOCK al Storage
-    t_paquete* paquete = crear_paquete(OP_WRITE_BLOCK, buffer);
+    t_paquete *paquete = crear_paquete(OP_WRITE_BLOCK, buffer);
     enviar_paquete(paquete, socket_storage);
 
     free(file_tag_copy);
@@ -152,19 +243,22 @@ static bool enviar_pagina_storage(const char* file_tag, int num_pagina, void* or
 
     // Recibir confirmación del Storage
     op_code codigo;
-    if (recv(socket_storage, &codigo, sizeof(op_code), MSG_WAITALL) <= 0) {
+    if (recv(socket_storage, &codigo, sizeof(op_code), MSG_WAITALL) <= 0)
+    {
         log_error(worker_logger, "Error recibiendo respuesta de OP_WRITE_BLOCK");
         return false;
     }
 
-    if (codigo != OP_WRITE_BLOCK) {
+    if (codigo != OP_WRITE_BLOCK)
+    {
         log_error(worker_logger, "Respuesta inesperada del Storage: %d", codigo);
         return false;
     }
 
     // Recibir buffer de confirmación (puede estar vacío o con código de estado)
-    t_buffer* buffer_resp = recv_buffer(socket_storage);
-    if (buffer_resp) {
+    t_buffer *buffer_resp = recv_buffer(socket_storage);
+    if (buffer_resp)
+    {
         free(buffer_resp->stream);
         free(buffer_resp);
     }
@@ -172,26 +266,28 @@ static bool enviar_pagina_storage(const char* file_tag, int num_pagina, void* or
     return true;
 }
 
-static bool solicitar_pagina_storage(const char* file_tag, int num_pagina, void* destino) {
+static bool solicitar_pagina_storage(const char *file_tag, int num_pagina, void *destino)
+{
     // Parsear file_tag "MATERIAS:BASE" -> "MATERIAS" y "BASE"
-    char* file_tag_copy = strdup(file_tag);
-    char* nombreFile = strtok(file_tag_copy, ":");
-    char* tagFile = strtok(NULL, ":");
+    char *file_tag_copy = strdup(file_tag);
+    char *nombreFile = strtok(file_tag_copy, ":");
+    char *tagFile = strtok(NULL, ":");
 
-    if (!nombreFile || !tagFile) {
+    if (!nombreFile || !tagFile)
+    {
         log_error(worker_logger, "Error: file_tag inválido '%s'", file_tag);
         free(file_tag_copy);
         return false;
     }
 
     // Crear buffer con: nombreFile, tagFile, num_bloque
-    t_buffer* buffer = crear_buffer();
+    t_buffer *buffer = crear_buffer();
     add_string_to_buffer(buffer, nombreFile);
     add_string_to_buffer(buffer, tagFile);
-    add_int_to_buffer(buffer, num_pagina);  // número de bloque lógico
+    add_int_to_buffer(buffer, num_pagina); // número de bloque lógico
 
     // Enviar OP_READ_BLOCK al Storage
-    t_paquete* paquete = crear_paquete(OP_READ_BLOCK, buffer);
+    t_paquete *paquete = crear_paquete(OP_READ_BLOCK, buffer);
     enviar_paquete(paquete, socket_storage);
 
     free(file_tag_copy);
@@ -200,19 +296,22 @@ static bool solicitar_pagina_storage(const char* file_tag, int num_pagina, void*
 
     // Recibir respuesta del Storage
     op_code codigo;
-    if (recv(socket_storage, &codigo, sizeof(op_code), MSG_WAITALL) <= 0) {
+    if (recv(socket_storage, &codigo, sizeof(op_code), MSG_WAITALL) <= 0)
+    {
         log_error(worker_logger, "Error recibiendo respuesta de OP_READ_BLOCK");
         return false;
     }
 
-    if (codigo != OP_READ_BLOCK) {
+    if (codigo != OP_READ_BLOCK)
+    {
         log_error(worker_logger, "Respuesta inesperada del Storage: %d", codigo);
         return false;
     }
 
     // Recibir el buffer con los datos del bloque
-    t_buffer* buffer_resp = recv_buffer(socket_storage);
-    if (!buffer_resp) {
+    t_buffer *buffer_resp = recv_buffer(socket_storage);
+    if (!buffer_resp)
+    {
         log_error(worker_logger, "Error al recibir datos del bloque");
         return false;
     }
@@ -226,123 +325,180 @@ static bool solicitar_pagina_storage(const char* file_tag, int num_pagina, void*
 }
 
 // ======================
+// Gestión de Marcos Libres
+// ======================
+static int obtener_marco_libre()
+{
+    for (int i = 0; i < cant_marcos; i++)
+    {
+        if (vector_de_marcos[i] == NULL)
+        {
+            return i;
+        }
+    }
+    return -1; // Lleno
+}
+// ======================
 // Manejo de páginas
 // ======================
-static entrada_pagina_t* cargar_pagina(const char* file_tag, int num_pagina, uint32_t query_id) {
-    // Si hay lugar libre
-    if (list_size(tabla_paginas) < cant_marcos) {
-        entrada_pagina_t* nueva = malloc(sizeof(entrada_pagina_t));
-        nueva->file_tag = strdup(file_tag);
-        nueva->pagina = num_pagina;
-        nueva->marco = list_size(tabla_paginas);
-        nueva->modificado = false;
-        nueva->uso = true;
-        nueva->timestamp = timestamp_now();
-        list_add(tabla_paginas, nueva);
+static pagina_t *cargar_pagina(const char *file_tag, int num_pagina, uint32_t query_id)
+{
+    // 1. Buscar o crear la estructura del archivo
+    archivo_en_memoria_t *archivo = buscar_archivo(file_tag);
+    if (!archivo)
+    {
+        archivo = malloc(sizeof(archivo_en_memoria_t));
+        archivo->file_tag = strdup(file_tag);
+        archivo->tabla_paginas = list_create();
+        list_add(lista_archivos, archivo);
+    }
 
-        // Traer página desde Storage
-        int marco_base = nueva->marco * BLOCK_SIZE;
-        if (!solicitar_pagina_storage(file_tag, num_pagina, memoria_interna + marco_base)) {
-            log_error(worker_logger, "Query %d: Error al traer página desde Storage", query_id);
-            // En caso de error, la página queda con datos basura pero al menos está estructurada
+    int marco_asignado = obtener_marco_libre();
+
+    // Si no hay libres, ejecutar reemplazo
+    if (marco_asignado == -1)
+    {
+        marco_asignado = seleccionar_marco_victima();
+        pagina_t *victima = vector_de_marcos[marco_asignado];
+
+        char *nombre_victima = obtener_nombre_archivo_de_pagina(victima);
+
+        log_info(worker_logger, "## Query %d: Se reemplaza la página %s/%d por la %s/%d",
+                 query_id, nombre_victima, victima->numero_pagina, file_tag, num_pagina);
+
+        if (victima->modificado)
+        {
+            // Flush victima (usando arithmetic pointer casting correctamente)
+            int offset_fisico = marco_asignado * BLOCK_SIZE;
+            enviar_pagina_storage(nombre_victima, victima->numero_pagina, (char *)memoria_interna + offset_fisico);
         }
 
-        log_info(worker_logger, "Query %d: - Memoria Add - File: %s - Pagina: %d - Marco: %d",
-                 query_id, file_tag, num_pagina, nueva->marco);
-        return nueva;
-    }
-
-    // Si no hay lugar, elegir víctima
-    entrada_pagina_t* victima = seleccionar_victima();
-    log_info(worker_logger, "## Query %d: Se reemplaza la página %s/%d por la %s/%d",
-             query_id, victima->file_tag, victima->pagina, file_tag, num_pagina);
-
-    if (victima->modificado) {
-        // Enviar página modificada al Storage antes de reemplazarla
-        int marco_base = victima->marco * BLOCK_SIZE;
-        if (!enviar_pagina_storage(victima->file_tag, victima->pagina, memoria_interna + marco_base)) {
-            log_error(worker_logger, "Query %d: Error al enviar página modificada al Storage", query_id);
-            // Continuar de todos modos, los datos se pierden pero el sistema sigue
+        // IMPORTANTE: Eliminar la víctima de SU tabla de páginas
+        archivo_en_memoria_t *arch_victima = buscar_archivo(nombre_victima);
+        if (arch_victima)
+        {
+            // Buscar y remover el puntero de la lista
+            for (int i = 0; i < list_size(arch_victima->tabla_paginas); i++)
+            {
+                if (list_get(arch_victima->tabla_paginas, i) == victima)
+                {
+                    list_remove(arch_victima->tabla_paginas, i);
+                    break;
+                }
+            }
         }
-        victima->modificado = false;
+        free(victima);                           // Liberar la estructura de la página vieja
+        vector_de_marcos[marco_asignado] = NULL; // Liberar marco momentáneamente
     }
 
-    free(victima->file_tag);
-    victima->file_tag = strdup(file_tag);
-    victima->pagina = num_pagina;
-    victima->uso = true;
-    victima->timestamp = timestamp_now();
+    // Crear nueva página
+    pagina_t *nueva = malloc(sizeof(pagina_t));
+    nueva->numero_pagina = num_pagina;
+    nueva->marco = marco_asignado;
+    nueva->uso = true;
+    nueva->modificado = false;
+    nueva->timestamp = timestamp_now();
 
-    // Traer la nueva página desde Storage
-    int marco_base = victima->marco * BLOCK_SIZE;
-    if (!solicitar_pagina_storage(file_tag, num_pagina, memoria_interna + marco_base)) {
-        log_error(worker_logger, "Query %d: Error al traer página desde Storage después de reemplazo", query_id);
-    }
+    // Agregar a la tabla del archivo
+    list_add(archivo->tabla_paginas, nueva);
 
-    return victima;
+    // Actualizar vector de marcos (Física)
+    vector_de_marcos[marco_asignado] = nueva;
+
+    // Traer datos del Storage
+    int offset_fisico = marco_asignado * BLOCK_SIZE;
+    solicitar_pagina_storage(file_tag, num_pagina, (char *)memoria_interna + offset_fisico);
+
+    // Log obligatorio enunciado [cite: 262]
+    // "Query <QUERY_ID>: - Memoria Add - File: <FILE> - Tag: <TAG> - Pagina: <NUMERO_PAGINA> - Marco: <NUMERO_MARCO>"
+    char *temp_tag = strdup(file_tag);
+    char *fname = strtok(temp_tag, ":");
+    char *ftag = strtok(NULL, ":");
+
+    log_info(worker_logger, "Query %d: - Memoria Add - File: %s - Tag: %s - Pagina: %d - Marco: %d",
+             query_id, fname, ftag, num_pagina, marco_asignado);
+
+    free(temp_tag);
+    return nueva;
 }
 
 // ======================
 // Acceso
 // ======================
-void memoria_escribir(uint32_t query_id, const char* file_tag, int direccion, const char* valor) {
-    int pagina = direccion / BLOCK_SIZE;
+void memoria_escribir(uint32_t query_id, const char *file_tag, int direccion, const char *valor)
+{
+    int pagina_logica = direccion / BLOCK_SIZE;
     int offset = direccion % BLOCK_SIZE;
 
     pthread_mutex_lock(&mx_memoria);
 
-    entrada_pagina_t* entrada = buscar_pagina(file_tag, pagina);
-    if (!entrada) {
-        log_info(worker_logger, "Query %d: - Memoria Miss - File: %s - Pagina: %d",
-                 query_id, file_tag, pagina);
-    
-        entrada = cargar_pagina(file_tag, pagina, query_id);
+    pagina_t *pag = buscar_pagina(file_tag, pagina_logica);
+
+    if (!pag)
+    {
+        // Log obligatorio enunciado [cite: 260]
+        char *temp_tag = strdup(file_tag);
+        char *fname = strtok(temp_tag, ":");
+        char *ftag = strtok(NULL, ":");
+        log_info(worker_logger, "Query %d: - Memoria Miss - File: %s - Tag: %s - Pagina: %d",
+                 query_id, fname, ftag, pagina_logica);
+        free(temp_tag);
+
+        pag = cargar_pagina(file_tag, pagina_logica, query_id);
     }
 
-    // Se aplica el retardo que dice el enunciado
     usleep(RETARDO_MEMORIA * 1000);
 
-    // Escribir en memoria interna
-    int marco_base = entrada->marco * BLOCK_SIZE;
-    memcpy(memoria_interna + marco_base + offset, valor, strlen(valor));
+    int dir_fisica = (pag->marco * BLOCK_SIZE) + offset;
 
-    entrada->modificado = true;
-    entrada->uso = true;
-    entrada->timestamp = timestamp_now();
+    // Escritura con cast correcto
+    memcpy((char *)memoria_interna + dir_fisica, valor, strlen(valor)); // Ojo: strlen o BLOCK_SIZE?
+    // Nota: WRITE escribe string, así que strlen está bien.
+
+    pag->modificado = true;
+    pag->uso = true;
+    pag->timestamp = timestamp_now();
 
     log_info(worker_logger, "Query %d: Acción: ESCRIBIR - Dirección Física: %d - Valor: %s",
-             query_id, marco_base + offset, valor);
+             query_id, dir_fisica, valor);
 
     pthread_mutex_unlock(&mx_memoria);
 }
 
-char* memoria_leer(uint32_t query_id, const char* file_tag, int direccion, int tamanio) {
-    int pagina = direccion / BLOCK_SIZE;
+char *memoria_leer(uint32_t query_id, const char *file_tag, int direccion, int tamanio)
+{
+    int pagina_logica = direccion / BLOCK_SIZE;
     int offset = direccion % BLOCK_SIZE;
 
     pthread_mutex_lock(&mx_memoria);
 
-    entrada_pagina_t* entrada = buscar_pagina(file_tag, pagina);
-    if (!entrada) {
-        log_info(worker_logger, "Query %d: - Memoria Miss - File: %s - Pagina: %d",
-                 query_id, file_tag, pagina);
-                 
-        entrada = cargar_pagina(file_tag, pagina, query_id);
+    pagina_t *pag = buscar_pagina(file_tag, pagina_logica);
+
+    if (!pag)
+    {
+        // Log obligatorio Miss
+        char *temp_tag = strdup(file_tag);
+        char *fname = strtok(temp_tag, ":");
+        char *ftag = strtok(NULL, ":");
+        log_info(worker_logger, "Query %d: - Memoria Miss - File: %s - Tag: %s - Pagina: %d",
+                 query_id, fname, ftag, pagina_logica);
+        free(temp_tag);
+
+        pag = cargar_pagina(file_tag, pagina_logica, query_id);
     }
 
-    // Se aplica el retardo que dice el enunciado
     usleep(RETARDO_MEMORIA * 1000);
 
-    int marco_base = entrada->marco * BLOCK_SIZE;
-    char* buffer = malloc(tamanio + 1);
-    memcpy(buffer, memoria_interna + marco_base + offset, tamanio);
+    int dir_fisica = (pag->marco * BLOCK_SIZE) + offset;
+    char *buffer = malloc(tamanio + 1);
+    memcpy(buffer, (char *)memoria_interna + dir_fisica, tamanio);
     buffer[tamanio] = '\0';
 
-    entrada->uso = true;
-    entrada->timestamp = timestamp_now();
+    pag->uso = true;
+    pag->timestamp = timestamp_now();
 
     log_info(worker_logger, "Query %d: Acción: LEER - Dirección Física: %d - Valor: %s",
-             query_id, marco_base + offset, buffer);
+             query_id, dir_fisica, buffer);
 
     pthread_mutex_unlock(&mx_memoria);
     return buffer;
@@ -351,43 +507,101 @@ char* memoria_leer(uint32_t query_id, const char* file_tag, int direccion, int t
 // ======================
 // Mantenimiento
 // ======================
-void flush_file(const char* file_tag, uint32_t query_id) {
+void flush_file(const char *file_tag, uint32_t query_id)
+{
     pthread_mutex_lock(&mx_memoria);
 
-    for (int i = 0; i < list_size(tabla_paginas); i++) {
-        entrada_pagina_t* entrada = list_get(tabla_paginas, i);
-        if (strcmp(entrada->file_tag, file_tag) == 0 && entrada->modificado) {
-            log_info(worker_logger, "Query %d: FLUSH pagina %d del File %s",
-                     query_id, entrada->pagina, entrada->file_tag);
+    archivo_en_memoria_t *archivo = buscar_archivo(file_tag);
+    if (archivo)
+    {
+        for (int i = 0; i < list_size(archivo->tabla_paginas); i++)
+        {
+            pagina_t *p = list_get(archivo->tabla_paginas, i);
+            if (p->modificado)
+            {
+                // Log [cite: 218] se infiere del contexto
+                log_info(worker_logger, "Query %d: FLUSH pagina %d del File %s",
+                         query_id, p->numero_pagina, file_tag);
 
-            // Enviar página modificada al Storage
-            int marco_base = entrada->marco * BLOCK_SIZE;
-            if (!enviar_pagina_storage(entrada->file_tag, entrada->pagina, memoria_interna + marco_base)) {
-                log_error(worker_logger, "Query %d: Error al hacer flush de página al Storage", query_id);
-                // Continuar con las demás páginas aunque esta falle
-            } else {
-                // Solo marcar como no modificada si el envío fue exitoso
-                entrada->modificado = false;
+                int offset = p->marco * BLOCK_SIZE;
+                if (enviar_pagina_storage(file_tag, p->numero_pagina, (char *)memoria_interna + offset))
+                {
+                    p->modificado = false;
+                }
             }
         }
     }
-
     pthread_mutex_unlock(&mx_memoria);
 }
 
-void liberar_paginas_file(const char* file_tag, uint32_t query_id) {
+void flush_todas_las_paginas(uint32_t query_id)
+{
     pthread_mutex_lock(&mx_memoria);
 
-    for (int i = 0; i < list_size(tabla_paginas); i++) {
-        entrada_pagina_t* entrada = list_get(tabla_paginas, i);
-        if (strcmp(entrada->file_tag, file_tag) == 0) {
-            log_info(worker_logger, "Query %d: Se libera el Marco %d perteneciente al File %s",
-                     query_id, entrada->marco, entrada->file_tag);
-            list_remove(tabla_paginas, i);
-            free(entrada->file_tag);
-            free(entrada);
-            i--;
+    // Iterar sobre marcos ocupados es más rápido que iterar archivos
+    for (int i = 0; i < cant_marcos; i++)
+    {
+        pagina_t *p = vector_de_marcos[i];
+        if (p != NULL && p->modificado)
+        {
+            char *fname = obtener_nombre_archivo_de_pagina(p);
+
+            log_info(worker_logger, "Query %d: FLUSH (Global) pagina %d del File %s",
+                     query_id, p->numero_pagina, fname);
+
+            int offset = p->marco * BLOCK_SIZE;
+            if (enviar_pagina_storage(fname, p->numero_pagina, (char *)memoria_interna + offset))
+            {
+                p->modificado = false;
+            }
         }
+    }
+    pthread_mutex_unlock(&mx_memoria);
+}
+
+void liberar_paginas_file(const char *file_tag, uint32_t query_id)
+{
+    pthread_mutex_lock(&mx_memoria);
+
+    // 1. Buscar el archivo
+    int idx_archivo = -1;
+    archivo_en_memoria_t *archivo = NULL;
+
+    for (int i = 0; i < list_size(lista_archivos); i++)
+    {
+        archivo_en_memoria_t *a = list_get(lista_archivos, i);
+        if (strcmp(a->file_tag, file_tag) == 0)
+        {
+            archivo = a;
+            idx_archivo = i;
+            break;
+        }
+    }
+
+    if (archivo)
+    {
+        // 2. Iterar sus páginas para liberar marcos físicos
+        for (int i = 0; i < list_size(archivo->tabla_paginas); i++)
+        {
+            pagina_t *p = list_get(archivo->tabla_paginas, i);
+
+            // Log Liberación [cite: 251]
+            char *temp = strdup(file_tag);
+            char *fn = strtok(temp, ":");
+            char *ft = strtok(NULL, ":");
+            log_info(worker_logger, "Query %d: Se libera el Marco: %d perteneciente al - File: %s - Tag: %s",
+                     query_id, p->marco, fn, ft);
+            free(temp);
+
+            // Marcar marco como libre en el vector físico
+            vector_de_marcos[p->marco] = NULL;
+            free(p);
+        }
+        // 3. Destruir la tabla y remover archivo de la lista global
+        list_destroy(archivo->tabla_paginas);
+        free(archivo->file_tag);
+        free(archivo);
+        list_remove(lista_archivos, idx_archivo);
     }
 
     pthread_mutex_unlock(&mx_memoria);

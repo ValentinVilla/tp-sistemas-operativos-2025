@@ -3,7 +3,8 @@
 // VARIABLES GLOBALES
 t_log *worker_logger;
 t_config *worker_config;
-int socket_master;
+int socket_master;           // Socket para EJECUTAR_QUERY (dispatch)
+int socket_master_interrupt; // Socket para interrupciones (DESALOJAR_QUERY, AVISO_FINALIZACION)
 int socket_storage;
 
 // CONFIG MASTER
@@ -157,23 +158,143 @@ void conectar_al_master()
 
     if (socket_master == -1)
     {
-        log_error(worker_logger, "Error al conectar con el Master");
+        log_error(worker_logger, "Error al conectar con el Master (dispatch)");
         exit(EXIT_FAILURE);
     }
 
-    // Enviar HANDSHAKE_WORKER
+    // Enviar HANDSHAKE_WORKER_DISPATCH
     t_buffer *buffer = crear_buffer();
     add_string_to_buffer(buffer, archivo_config);
     add_int_to_buffer(buffer, worker_id);
 
-    t_paquete *paquete = crear_paquete(HANDSHAKE_WORKER, buffer);
+    t_paquete *paquete = crear_paquete(HANDSHAKE_WORKER_DISPATCH, buffer);
     enviar_paquete(paquete, socket_master);
 
-    log_info(worker_logger, "Conexión al Master exitosa. Worker ID: %d", worker_id);
+    log_info(worker_logger, "Conexión DISPATCH al Master exitosa. Worker ID: %d", worker_id);
 
     free(buffer);
     free(paquete);
 }
+
+void conectar_al_master_interrupt()
+{
+    socket_master_interrupt = crear_conexion(worker_logger, "Worker", IP_MASTER, PUERTO_MASTER);
+
+    if (socket_master_interrupt == -1)
+    {
+        log_error(worker_logger, "Error al conectar con el Master (interrupt)");
+        exit(EXIT_FAILURE);
+    }
+
+    // Enviar HANDSHAKE_WORKER_INTERRUPT
+    t_buffer *buffer = crear_buffer();
+    add_string_to_buffer(buffer, archivo_config);
+    add_int_to_buffer(buffer, worker_id);
+
+    t_paquete *paquete = crear_paquete(HANDSHAKE_WORKER_INTERRUPT, buffer);
+    enviar_paquete(paquete, socket_master_interrupt);
+
+    log_info(worker_logger, "Conexión INTERRUPT al Master exitosa. Worker ID: %d", worker_id);
+
+    free(buffer);
+    free(paquete);
+}
+// Wrapper para crear el hilo de interrupciones
+void *hilo_procesar_interrupciones_master(void *arg)
+{
+    procesar_interrupciones_master();
+    return NULL;
+}
+
+// Hilo que escucha SOLO interrupciones en socket_master_interrupt
+void procesar_interrupciones_master()
+{
+    op_code mensaje;
+
+    while (1)
+    {
+        if (recv(socket_master_interrupt, &mensaje, sizeof(op_code), 0) <= 0)
+        {
+            log_error(worker_logger, "Conexión INTERRUPT con Master perdida");
+            break;
+        }
+
+        switch (mensaje)
+        {
+        case DESALOJAR_QUERY:
+        {
+            t_buffer *buffer = recv_buffer(socket_master_interrupt);
+
+            if (!buffer)
+            {
+                log_error(worker_logger, "Error al recibir buffer DESALOJAR_QUERY");
+                break;
+            }
+
+            uint32_t query_id = extraer_uint32_de_buffer(buffer);
+
+            pthread_mutex_lock(&mx_ejecucion);
+
+            if (ejecutando_query && query_actual_id == query_id)
+            {
+                log_info(worker_logger, "## Query <%d>: Desalojada por pedido del Master", query_id);
+
+                // Marcar como no ejecutando para que ejecutar_query() se detenga
+                ejecutando_query = false;
+
+                pthread_mutex_unlock(&mx_ejecucion);
+
+                // IMPORTANTE: Hacer FLUSH de todas las páginas modificadas antes de desalojar
+                // Esto es requerido por el enunciado
+                flush_todas_las_paginas(query_id);
+
+                pthread_mutex_lock(&mx_ejecucion);
+
+                // Respondemos con PC actual por el MISMO socket de interrupciones
+                t_buffer *buffer_respuesta = crear_buffer();
+                add_int_to_buffer(buffer_respuesta, pc_actual + 1);
+
+                t_paquete *paquete_respuesta = crear_paquete(RESPUESTA_DESALOJO, buffer_respuesta);
+                enviar_paquete(paquete_respuesta, socket_master_interrupt);
+
+                free(buffer_respuesta);
+                free(paquete_respuesta);
+            }
+
+            pthread_mutex_unlock(&mx_ejecucion);
+
+            free(buffer);
+            break;
+        }
+
+        case AVISO_FINALIZACION:
+        {
+            t_buffer *buffer = recv_buffer(socket_master_interrupt);
+
+            uint32_t query_id = extraer_int_de_buffer(buffer);
+
+            pthread_mutex_lock(&mx_ejecucion);
+
+            if (ejecutando_query && query_actual_id == query_id)
+            {
+                log_info(worker_logger, "Query %d: Cancelada por Master", query_id);
+                ejecutando_query = false;
+            }
+
+            pthread_mutex_unlock(&mx_ejecucion);
+
+            free(buffer);
+            break;
+        }
+
+        default:
+            log_warning(worker_logger, "Mensaje inesperado en socket INTERRUPT: %d", mensaje);
+            break;
+        }
+    }
+}
+
+// Hilo principal: escucha SOLO EJECUTAR_QUERY en socket_master
 void procesar_mensajes_master()
 {
     op_code mensaje;
@@ -182,7 +303,7 @@ void procesar_mensajes_master()
     {
         if (recv(socket_master, &mensaje, sizeof(op_code), 0) <= 0)
         {
-            log_error(worker_logger, "Conexión con Master perdida");
+            log_error(worker_logger, "Conexión DISPATCH con Master perdida");
             break;
         }
 
@@ -205,84 +326,24 @@ void procesar_mensajes_master()
             log_info(worker_logger, "## Query %d: Se recibe la Query. El path de operaciones es: %s",
                      query_id, path_query);
 
-            // Iniciar ejecución en hilo separado
-            pthread_t hilo_ejecucion;
-
-            // Crear estructura para pasar datos al hilo
-
+            // Crear estructura para pasar datos
             datos_query_t *datos = malloc(sizeof(datos_query_t));
             datos->query_id = query_id;
             datos->path_query = strdup(path_query);
             datos->pc_inicial = pc_inicial;
 
-            pthread_create(&hilo_ejecucion, NULL, (void *)ejecutar_query, datos);
-            pthread_detach(hilo_ejecucion);
+            // Ejecutar bloqueantemente
+            // Mientras se ejecuta, el hilo de interrupciones puede recibir DESALOJAR_QUERY
+            // y cambiar ejecutando_query a false
+            ejecutar_query(datos);
 
             free(path_query);
             free(buffer);
             break;
         }
 
-        case DESALOJAR_QUERY:
-        {
-            t_buffer *buffer = recv_buffer(socket_master);
-
-            if (!buffer)
-            {
-                log_error(worker_logger, "Error al recibir buffer DESALOJAR_QUERY");
-                break;
-            }
-
-            uint32_t query_id = extraer_uint32_de_buffer(buffer);
-
-            pthread_mutex_lock(&mx_ejecucion);
-
-            if (ejecutando_query && query_actual_id == query_id)
-            {
-                log_info(worker_logger, "## Query <%d>: Desalojada por pedido del Master", query_id);
-
-                // Respondemoss con PC actual
-                t_buffer *buffer_respuesta = crear_buffer();
-                add_int_to_buffer(buffer_respuesta, pc_actual);
-
-                t_paquete *paquete_respuesta = crear_paquete(RESPUESTA_DESALOJO, buffer_respuesta);
-                enviar_paquete(paquete_respuesta, socket_master);
-
-                // Marcar como no ejecutando
-                ejecutando_query = false;
-
-                free(buffer_respuesta);
-                free(paquete_respuesta);
-            }
-
-            pthread_mutex_unlock(&mx_ejecucion);
-
-            free(buffer);
-            break;
-        }
-
-        case AVISO_FINALIZACION:
-        {
-            t_buffer *buffer = recv_buffer(socket_master);
-
-            uint32_t query_id = extraer_int_de_buffer(buffer);
-
-            pthread_mutex_lock(&mx_ejecucion);
-
-            if (ejecutando_query && query_actual_id == query_id)
-            {
-                log_info(worker_logger, "Query %d: Cancelada por Master", query_id);
-                ejecutando_query = false;
-            }
-
-            pthread_mutex_unlock(&mx_ejecucion);
-
-            free(buffer);
-            break;
-        }
-
         default:
-            log_warning(worker_logger, "Mensaje desconocido recibido del Master: %d", mensaje);
+            log_warning(worker_logger, "Mensaje inesperado en socket DISPATCH: %d (solo se esperaba EJECUTAR_QUERY)", mensaje);
             break;
         }
     }
@@ -320,6 +381,10 @@ void ejecutar_query(void *arg)
 
     for (int i = pc_inicial; i < total_lineas && sigue_ejecutando; i++)
     {
+        pthread_mutex_lock(&mx_ejecucion);
+        pc_actual = i;
+        pthread_mutex_unlock(&mx_ejecucion);
+
         // FETCH de la instrucción
         log_info(worker_logger, "## Query <%d>: FETCH - Program Counter: <%d> - <%s>",
                  query_id, i, lineas[i]);
@@ -446,7 +511,6 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         }
 
         log_info(worker_logger, "## Query <%d>: Instrucción realizada: <CREATE>", query_id);
-        
 
         free(file_tag_copy);
         free(buffer);
@@ -491,102 +555,99 @@ void ejecutar_instruccion(instruccion_t *inst, uint32_t query_id)
         break;
 
     case INST_WRITE:
-                 query_id, inst->file_tag, inst->direccion_base, inst->contenido);
 
-                 memoria_escribir(query_id, inst->file_tag, inst->direccion_base, inst->contenido);
-                 // faltan cosas dentro de esta funcion (esa funcion la estaba)
+        memoria_escribir(query_id, inst->file_tag, inst->direccion_base, inst->contenido);
 
-                 break;
+        log_info(worker_logger, "## Query <%d>: Instrucción realizada: <WRITE>", query_id);
+        break;
 
     case INST_READ:
 
-                 query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
+        // Leer de memoria
+        char *contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
 
-                 // leemos
-                 char *contenido_leido = memoria_leer(query_id, inst->file_tag, inst->direccion_base, inst->tamanio);
+        if (!contenido_leido)
+        {
+            log_error(worker_logger, "Query %d: Error al leer de memoria", query_id);
+            break;
+        }
 
-                 if (!contenido_leido)
-                 {
-                     log_error(worker_logger, "Query %d: Error al leer de memoria", query_id);
-                     break;
-                 }
+        // Enviar al Master
+        t_buffer *buffer_lectura = crear_buffer();
+        add_uint32_to_buffer(buffer_lectura, query_id);
+        add_string_to_buffer(buffer_lectura, inst->file_tag);
+        add_string_to_buffer(buffer_lectura, contenido_leido);
 
-                 // Enviar al Master
-                 t_buffer *buffer_lectura = crear_buffer();
-                 add_uint32_to_buffer(buffer_lectura, query_id);
-                 add_string_to_buffer(buffer_lectura, inst->file_tag);
-                 add_string_to_buffer(buffer_lectura, contenido_leido);
+        t_paquete *paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
+        enviar_paquete(paquete_lectura, socket_master);
 
-                 t_paquete *paquete_lectura = crear_paquete(MENSAJE_LECTURA, buffer_lectura);
-                 enviar_paquete(paquete_lectura, socket_master);
+        log_info(worker_logger, "## Query <%d>: Instrucción realizada: <READ>", query_id);
 
-                 free(contenido_leido);        // memoria_leer hace malloc del buffer
-                 free(buffer_lectura->stream); // Liberar el stream del buffer
-                 free(buffer_lectura);
-                 free(paquete_lectura);
-                 break;
+        free(contenido_leido);        // memoria_leer hace malloc del buffer
+        free(buffer_lectura->stream); // Liberar el stream del buffer
+        free(buffer_lectura);
+        free(paquete_lectura);
+        break;
 
     case INST_TAG:
 
-                 query_id, inst->file_tag, inst->file_tag_destino);
+        t_buffer *buffer_tag = crear_buffer();
 
-                 t_buffer *buffer_tag = crear_buffer();
+        // Hacer copias para no modificar los originales
+        char *file_tag_copy_origen = strdup(inst->file_tag);
+        char *file_tag_copy_destino = strdup(inst->file_tag_destino);
 
-                 // Hacer copias para no modificar los originales
-                 char *file_tag_copy_origen = strdup(inst->file_tag);
-                 char *file_tag_copy_destino = strdup(inst->file_tag_destino);
+        char *nombreFile_origen = strtok(file_tag_copy_origen, ":");
+        char *tagFile_origen = strtok(NULL, ":");
 
-                 char *nombreFile_origen = strtok(file_tag_copy_origen, ":");
-                 char *tagFile_origen = strtok(NULL, ":");
+        char *nombreFile_destino = strtok(file_tag_copy_destino, ":");
+        char *tagFile_destino = strtok(NULL, ":");
 
-                 char *nombreFile_destino = strtok(file_tag_copy_destino, ":");
-                 char *tagFile_destino = strtok(NULL, ":");
+        // Validar que el File origen y destino sean el mismo
+        if (strcmp(nombreFile_origen, nombreFile_destino) != 0)
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en TAG: No se puede copiar entre Files diferentes (%s -> %s)",
+                     nombreFile_origen, nombreFile_destino);
+            log_error(worker_logger, "Query %d: %s", query_id, mensaje_error);
+            finalizar_query_con_error(query_id, mensaje_error);
 
-                 // Validar que el File origen y destino sean el mismo
-                 if (strcmp(nombreFile_origen, nombreFile_destino) != 0)
-                 {
-                     char mensaje_error[256];
-                     snprintf(mensaje_error, sizeof(mensaje_error),
-                              "Error en TAG: No se puede copiar entre Files diferentes (%s -> %s)",
-                              nombreFile_origen, nombreFile_destino);
-                     log_error(worker_logger, "Query %d: %s", query_id, mensaje_error);
-                     finalizar_query_con_error(query_id, mensaje_error);
+            free(file_tag_copy_origen);
+            free(file_tag_copy_destino);
+            break;
+        }
 
-                     free(file_tag_copy_origen);
-                     free(file_tag_copy_destino);
-                     break;
-                 }
+        add_uint32_to_buffer(buffer_tag, query_id);
+        add_string_to_buffer(buffer_tag, nombreFile_origen);
+        add_string_to_buffer(buffer_tag, tagFile_origen);
+        add_string_to_buffer(buffer_tag, tagFile_destino);
 
-                 add_uint32_to_buffer(buffer_tag, query_id);
-                 add_string_to_buffer(buffer_tag, nombreFile_origen);
-                 add_string_to_buffer(buffer_tag, tagFile_origen);
-                 add_string_to_buffer(buffer_tag, tagFile_destino);
+        t_paquete *paquete_tag = crear_paquete(OP_TAG_FILE, buffer_tag);
+        enviar_paquete(paquete_tag, socket_storage);
 
-                 t_paquete *paquete_tag = crear_paquete(OP_TAG_FILE, buffer_tag);
-                 enviar_paquete(paquete_tag, socket_storage);
+        // Esperar respuesta del Storage
+        if (!recibir_respuesta_storage(query_id, OP_TAG_FILE))
+        {
+            char mensaje_error[256];
+            snprintf(mensaje_error, sizeof(mensaje_error),
+                     "Error en operación TAG de %s a %s",
+                     inst->file_tag, inst->file_tag_destino);
+            finalizar_query_con_error(query_id, mensaje_error);
 
-                 // Esperar respuesta del Storage
-                 if (!recibir_respuesta_storage(query_id, OP_TAG_FILE))
-                 {
-                     char mensaje_error[256];
-                     snprintf(mensaje_error, sizeof(mensaje_error),
-                              "Error en operación TAG de %s a %s",
-                              inst->file_tag, inst->file_tag_destino);
-                     finalizar_query_con_error(query_id, mensaje_error);
+            free(file_tag_copy_origen);
+            free(file_tag_copy_destino);
+            free(buffer_tag);
+            free(paquete_tag);
+            break;
+        }
 
-                     free(file_tag_copy_origen);
-                     free(file_tag_copy_destino);
-                     free(buffer_tag);
-                     free(paquete_tag);
-                     break;
-                 }
-
-                 log_info(worker_logger, "## Query <%d>: Instrucción realizada: <TAG>", query_id);
-                 free(file_tag_copy_origen);
-                 free(file_tag_copy_destino);
-                 free(buffer_tag);
-                 free(paquete_tag);
-                 break;
+        log_info(worker_logger, "## Query <%d>: Instrucción realizada: <TAG>", query_id);
+        free(file_tag_copy_origen);
+        free(file_tag_copy_destino);
+        free(buffer_tag);
+        free(paquete_tag);
+        break;
 
     case INST_COMMIT:
 

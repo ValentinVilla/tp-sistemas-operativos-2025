@@ -14,7 +14,8 @@
 // GLOBALES
 extern t_log* worker_logger;
 extern t_config* worker_config;
-extern int socket_master;
+extern int socket_master;           // Socket DISPATCH (EJECUTAR_QUERY)
+extern int socket_master_interrupt; // Socket INTERRUPT (DESALOJAR_QUERY, AVISO_FINALIZACION)
 extern int socket_storage;
 
 // CONFIG MASTER
@@ -43,6 +44,7 @@ extern uint32_t query_actual_id;
 extern int pc_actual;
 extern pthread_mutex_t mx_ejecucion;
 
+
 // ESTRUCTURAS
 typedef struct {
     uint32_t query_id;
@@ -53,8 +55,11 @@ typedef struct {
 // FUNCIONES
 void procesar_argumentos(int argc, char* argv[]);
 void conectar_al_master();
+void conectar_al_master_interrupt();
 void conectar_al_storage();
 void procesar_mensajes_master();
+void procesar_interrupciones_master();
+void* hilo_procesar_interrupciones_master(void* arg);
 void ejecutar_query(void* arg);
 void ejecutar_instruccion(instruccion_t* inst, uint32_t query_id);
 bool recibir_respuesta_storage(uint32_t query_id, op_code operacion_esperada);

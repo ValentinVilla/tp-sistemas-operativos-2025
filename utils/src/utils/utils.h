@@ -17,13 +17,15 @@ typedef enum
 {
 	HANDSHAKE_QC,
 	HANDSHAKE_WORKER,
+	HANDSHAKE_WORKER_DISPATCH,   // Handshake para socket de EJECUTAR_QUERY
+	HANDSHAKE_WORKER_INTERRUPT,  // Handshake para socket de interrupciones
 	AVISO_FINALIZACION,
 	EJECUTAR_QUERY,
 	DESALOJAR_QUERY,
 	MENSAJE_LECTURA,
 	RESPUESTA_DESALOJO,
 	QUERY_TERMINADA,
-	
+
 	// Usados en storage
 	OP_CREATE_FILE,
 	OP_TRUNCATE_FILE,
@@ -32,7 +34,7 @@ typedef enum
 	OP_WRITE_BLOCK,
 	OP_READ_BLOCK,
 	OP_DELETE_TAG
-	
+
 }op_code;
 
 typedef struct
