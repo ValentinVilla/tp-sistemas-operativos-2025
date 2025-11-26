@@ -32,7 +32,7 @@ void conectar_al_master() {
         exit(EXIT_FAILURE);
     }
     
-    log_info(qc_logger, "## Conexión al Master exitosa. IP: %s, Puerto: %s", 
+    log_info(qc_logger, "## Conexión al Master exitosa. IP: <%s> , Puerto: <%s>", 
              IP_MASTER, PUERTO_MASTER);
 }
 
@@ -44,7 +44,7 @@ void enviar_solicitud_query() {
     t_paquete* paquete = crear_paquete(HANDSHAKE_QC, buffer);
     enviar_paquete(paquete, socket_master);
     
-    log_info(qc_logger, "## Solicitud de ejecución de Query: %s, prioridad: %d", 
+    log_info(qc_logger, "## Solicitud de ejecución de Query: <%s> , prioridad: <%d>", 
              archivo_query, prioridad);
     
     free(buffer);
@@ -70,11 +70,11 @@ void procesar_mensajes_master() {
                 }
                 
                 uint32_t query_id = extraer_uint32_de_buffer(buffer);
+                char* file_tag = extraer_string_de_buffer(buffer);
                 char* mensaje_lectura = extraer_string_de_buffer(buffer);
-                
-                // El formato esperado del worker debería incluir File:Tag
-                // Por ahora, mostrar el mensaje completo
-                log_info(qc_logger, "## Lectura realizada: %s", mensaje_lectura);
+               
+                log_info(qc_logger, "## Lectura realizada: File: <%s>, contenido: <%s>", 
+                         file_tag, mensaje_lectura);
                 
                 free(mensaje_lectura);
                 free(buffer);
@@ -94,11 +94,10 @@ void procesar_mensajes_master() {
 
               
                 if (strstr(resultado, "Error") != NULL) {
-                    log_info(qc_logger, "## Query Finalizada - Finalizada con ERROR");
+                    log_info(qc_logger, "## Query Finalizada - Finalizada con ERROR : <%s>", resultado);
                 } else {
-                    log_info(qc_logger, "## Query Finalizada - Ejecutada exitosamente");
+                    log_info(qc_logger, "## Query Finalizada - <Ejecutada exitosamente>");
                 }
-                log_info(qc_logger, "Resultado: %s", resultado);
                 
                 free(resultado);
                 free(buffer);

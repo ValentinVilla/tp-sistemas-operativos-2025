@@ -100,7 +100,7 @@ void atender_conexion(int socket)
             int cant_workers = list_size(workers_conectados);
             pthread_mutex_unlock(&mx_workers);
 
-            log_info(master_logger, "## Se conecta un Query Control para ejecutar la Query %s con prioridad %d - Id asignado: %d. Nivel multiprocesamiento %d",
+            log_info(master_logger, "## Se conecta un Query Control para ejecutar la Query <%s> con prioridad <%d> - Id asignado: <%d>. Nivel multiprocesamiento <%d>",
                      archivo_query, prioridad, query->query_id, cant_workers);
 
             // Intentar planificar inmediatamente según algoritmo
@@ -169,8 +169,6 @@ void atender_conexion(int socket)
                 log_info(master_logger, "## Se conecta el Worker %d - Socket DISPATCH - Total Workers: %d",
                          identificador, cant_workers);
             }
-
-            log_info(master_logger, "Archivo Worker: %s", archivo_worker);
             free(un_buffer);
             break;
         }
@@ -201,11 +199,13 @@ void atender_conexion(int socket)
                     break;
                 }
             }
+            pthread_mutex_unlock(&mx_workers);
 
             if (worker_existente != NULL)
             {
                 worker_existente->socket_interrupt = socket;
                 worker = worker_existente;
+                pthread_mutex_lock(&mx_workers);
                 int cant_workers = list_size(workers_conectados);
                 pthread_mutex_unlock(&mx_workers);
 
@@ -229,7 +229,11 @@ void atender_conexion(int socket)
             }
 
             free(un_buffer);
-            break;
+
+            // IMPORTANTE: El socket INTERRUPT no debe quedarse en loop
+            // Este socket será usado sincrónicamente por desalojar_query()
+            // Terminar el thread aquí
+            return;
         }
         case MENSAJE_LECTURA:
         {
@@ -243,8 +247,8 @@ void atender_conexion(int socket)
 
             // Extraer datos del mensaje de lectura
             uint32_t query_id = extraer_uint32_de_buffer(un_buffer);
+            char *file_tag = extraer_string_de_buffer(un_buffer);
             char *mensaje_lectura = extraer_string_de_buffer(un_buffer);
-
             // Buscar la query en EXEC para obtener el socket del QC
             pthread_mutex_lock(&mx_exec);
             query_t *query = NULL;
@@ -260,17 +264,34 @@ void atender_conexion(int socket)
             }
             pthread_mutex_unlock(&mx_exec);
 
+            // Buscar en ready por si está ahí
+            if (query == NULL)
+            {
+                pthread_mutex_lock(&mx_ready);
+                for (int i = 0; i < list_size(lista_ready); i++)
+                {
+                    query_t *q = list_get(lista_ready, i);
+                    if (q->query_id == query_id)
+                    {
+                        query = q;
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(&mx_ready);
+            }
+
             if (query != NULL && worker != NULL)
             {
                 // Reenviar el mensaje de lectura al Query Control
                 t_buffer *buffer_reenvio = crear_buffer();
                 add_uint32_to_buffer(buffer_reenvio, query_id);
+                add_string_to_buffer(buffer_reenvio, file_tag);
                 add_string_to_buffer(buffer_reenvio, mensaje_lectura);
 
                 t_paquete *paquete_reenvio = crear_paquete(MENSAJE_LECTURA, buffer_reenvio);
                 enviar_paquete(paquete_reenvio, query->qc_socket);
 
-                log_info(master_logger, "## Se envía un mensaje de lectura de la Query %d en el Worker %d al Query Control",
+                log_info(master_logger, "## Se envía un mensaje de lectura de la Query <%d> en el Worker <%d> al Query Control",
                          query_id, worker->id);
 
                 free(buffer_reenvio);
@@ -334,7 +355,7 @@ void atender_conexion(int socket)
                     worker->ocupado = false;
                     worker->query_id = -1;
 
-                    log_info(master_logger, "## Se terminó la Query %d en el Worker %d",
+                    log_info(master_logger, "## Se terminó la Query <%d> en el Worker <%d>",
                              query_id, worker->id);
                 }
 
@@ -402,8 +423,8 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
 
         log_info(master_logger,
                  "## Se desconecta un Query Control. "
-                 "Se finaliza la Query %d con prioridad %d. "
-                 "Nivel multiprocesamiento %d",
+                 "Se finaliza la Query <%d> con prioridad <%d>. "
+                 "Nivel multiprocesamiento <%d>",
                  query->query_id, query->prioridad, cant_workers);
     }
     else if (query->estado == EXEC)
@@ -445,10 +466,10 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
             pthread_mutex_unlock(&mx_workers);
 
             log_info(master_logger,
-                     "## Se desconecta un Query Control. "
-                     "Se finaliza la Query %d con prioridad %d. "
-                     "Nivel multiprocesamiento %d",
-                     query->query_id, query->prioridad, cant_workers);
+                 "## Se desconecta un Query Control. "
+                 "Se finaliza la Query <%d> con prioridad <%d>. "
+                 "Nivel multiprocesamiento <%d>",
+                 query->query_id, query->prioridad, cant_workers);
         }
         else
         {
@@ -528,9 +549,9 @@ void manejar_desconexion_worker(t_worker *worker, int worker_socket)
     int cant_workers = list_size(workers_conectados);
     pthread_mutex_unlock(&mx_workers);
 
-    log_info(master_logger, "## Se desconecta el Worker %d - Se finaliza la Query %d - Cantidad total de Workers: %d",
+    log_info(master_logger, "## Se desconecta el Worker <%d> - Se finaliza la Query <%d> - Cantidad total de Workers: <%d>",
              worker->id, worker->query_id, cant_workers);
 
-    // Liberar memoria del worker
+    // Liberar memoria del workers
     free(worker);
 }

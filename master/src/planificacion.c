@@ -48,7 +48,7 @@ void asignar_query_a_worker(query_t* query, t_worker* worker) {
     t_paquete* paquete = crear_paquete(EJECUTAR_QUERY, buffer);
     enviar_paquete(paquete, worker->socket_dispatch);  // Usar socket DISPATCH
     
-    log_info(master_logger, "## Se envía la Query <%d> al Worker <%d>", query->query_id, worker->id);
+    log_info(master_logger, "## Se envía la Query <%d> (<%d>) al Worker <%d>", query->query_id, query->prioridad, worker->id);
     
     free(buffer);
     free(paquete);
@@ -193,9 +193,9 @@ void desalojar_query(t_worker* worker, query_t* nueva_query) {
         nueva_query->worker_id = worker->id;
         asignar_query_a_worker(nueva_query, worker);
         
-        log_info(master_logger, "## Se desaloja la Query %d (%d) y comienza a ejecutar la Query %d (%d) en el Worker %d",
+        log_info(master_logger, "## Se desaloja la Query <%d> (<%d>) del Worker <%d> y comienza a ejecutar la Query <%d> (<%d>) en el Worker %d",
                  query_desalojada->query_id, query_desalojada->prioridad,
-                 nueva_query->query_id, nueva_query->prioridad, worker->id);
+                    worker->id, nueva_query->query_id, nueva_query->prioridad, worker->id);
         
         free(buffer);
         free(paquete);
@@ -278,7 +278,7 @@ void aplicar_aging() {
             int prioridad_anterior = query->prioridad;
             query->prioridad--;
             
-            log_info(master_logger, "##%d Cambio de prioridad: %d - %d", 
+            log_info(master_logger, "##Query: <%d> - Cambio de prioridad: <%d> - <%d>", 
                      query->query_id, prioridad_anterior, query->prioridad);
         }
     }

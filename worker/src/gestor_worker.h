@@ -62,7 +62,7 @@ void procesar_interrupciones_master();
 void* hilo_procesar_interrupciones_master(void* arg);
 void ejecutar_query(void* arg);
 void ejecutar_instruccion(instruccion_t* inst, uint32_t query_id);
-bool recibir_respuesta_storage(uint32_t query_id, op_code operacion_esperada);
+bool recibir_respuesta_storage(uint32_t query_id, op_code operacion_esperada, char** out_error_msg);
 void finalizar_query_con_error(uint32_t query_id, const char* mensaje_error);
 
 #endif

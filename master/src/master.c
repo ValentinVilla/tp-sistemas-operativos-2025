@@ -2,7 +2,12 @@
 
 int main(int argc, char *argv[])
 {
-    iniciar_master("master.config");
+    if (argc < 2) {
+        printf("Uso: %s [archivo_config]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    iniciar_master(argv[1]);
 
     socket_servidor = iniciar_servidor(master_logger, "Master Server", PUERTO_ESCUCHA);
 
@@ -21,4 +26,3 @@ int main(int argc, char *argv[])
 
     return 0;
 }
-

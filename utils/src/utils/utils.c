@@ -6,7 +6,7 @@ int iniciar_servidor(t_log *logger, const char *name, char *puerto)
 	struct addrinfo hints, *servinfo;
 
 	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_UNSPEC;
+	hints.ai_family = AF_INET;  // Solo IPv4
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE;
 
@@ -92,7 +92,7 @@ int crear_conexion(t_log* logger, const char* server_name, char* ip, char* puert
 
     // Init de hints
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;  // Solo IPv4
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
 

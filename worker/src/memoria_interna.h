@@ -38,11 +38,11 @@ void memoria_inicializar();
 void memoria_destruir();
 
 // Acceso
-void memoria_escribir(uint32_t query_id, const char* file_tag, int direccion, const char* valor);
+bool memoria_escribir(uint32_t query_id, const char* file_tag, int direccion, const char* valor);
 char* memoria_leer(uint32_t query_id, const char* file_tag, int direccion, int tamanio);
 
 // Mantenimiento
-void flush_file(const char* file_tag, uint32_t query_id);
+bool flush_file(const char* file_tag, uint32_t query_id, char** out_error_msg);
 void flush_todas_las_paginas(uint32_t query_id);  // Flush de TODAS las páginas modificadas
 void liberar_paginas_file(const char* file_tag, uint32_t query_id);
 
