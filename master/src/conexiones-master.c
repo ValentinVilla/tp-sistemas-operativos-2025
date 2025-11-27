@@ -279,23 +279,6 @@ void atender_conexion(int socket)
                 }
                 pthread_mutex_unlock(&mx_ready);
             }
-            // Buscar en BLOCKED
-if (query == NULL)
-{
-    pthread_mutex_lock(&mx_blocked);
-    for (int i = 0; i < list_size(lista_blocked); i++)
-    {
-        query_t *q = list_get(lista_blocked, i);
-        if (q->query_id == query_id)
-        {
-            query = q;
-            log_info(master_logger, "LA ENCONTRE EN BLOCKEDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD");
-            break;
-        }
-    }
-    pthread_mutex_unlock(&mx_blocked);
-}
-
 
             if (query != NULL && worker != NULL)
             {
