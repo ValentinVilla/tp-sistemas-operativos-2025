@@ -129,7 +129,7 @@ void atender_conexion(int socket)
                 break;
             }
 
-            // Buscar si ya existe un worker con este ID (segunda conexión)
+            // Buscar si ya existe un worker con este ID (puede ser el stub de INTERRUPT)
             pthread_mutex_lock(&mx_workers);
             t_worker *worker_existente = NULL;
 
@@ -145,34 +145,55 @@ void atender_conexion(int socket)
 
             if (worker_existente != NULL)
             {
-                // Es la segunda conexión (DISPATCH), actualizar socket existente
+                // Caso 1: El Worker existe (fue creado por DISPATCH o INTERRUPT)
                 worker_existente->socket_dispatch = socket;
                 worker = worker_existente;
+
+                int cant_workers = list_size(workers_conectados);
                 pthread_mutex_unlock(&mx_workers);
 
                 log_info(master_logger, "## Socket DISPATCH conectado para Worker %d", identificador);
+
+                // Si el socket INTERRUPT ya llegó, la conexión está completa.
+                if (worker_existente->socket_interrupt != -1)
+                {
+                    log_info(master_logger, "## Conexión completa para Worker %d. Intentando planificar.", identificador);
+
+                    // Intentar planificar nuevas queries (solo si ambos sockets están listos)
+                    if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0)
+                    {
+                        planificar_fifo();
+                    }
+                    else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0)
+                    {
+                        planificar_prioridades();
+                    }
+                }
+                else
+                {
+                    log_info(master_logger, "## Worker %d: Socket DISPATCH conectado. Esperando INTERRUPT...", identificador);
+                }
             }
             else
             {
-                // Es la primera conexión, crear nuevo worker
+                // Caso 2: Es la primera conexión y llegó DISPATCH primero (crea el stub)
                 worker = malloc(sizeof(t_worker));
                 worker->id = identificador;
                 worker->ocupado = false;
                 worker->query_id = -1;
                 worker->socket_dispatch = socket;
-                worker->socket_interrupt = -1; // Aún no conectado
+                worker->socket_interrupt = -1; // Esperando conexión INTERRUPT
 
                 list_add(workers_conectados, worker);
                 int cant_workers = list_size(workers_conectados);
                 pthread_mutex_unlock(&mx_workers);
 
-                log_info(master_logger, "## Se conecta el Worker %d - Socket DISPATCH - Total Workers: %d",
+                log_info(master_logger, "Worker %d (Dispatch) conectado. Esperando conexión Interrupt. Total Workers: %d",
                          identificador, cant_workers);
             }
             free(un_buffer);
             break;
         }
-
         case HANDSHAKE_WORKER_INTERRUPT:
         {
             un_buffer = recv_buffer(socket);
@@ -186,7 +207,7 @@ void atender_conexion(int socket)
                 break;
             }
 
-            // Buscar el worker por ID y asignarle el socket de interrupciones
+            // Buscar el worker por ID
             pthread_mutex_lock(&mx_workers);
             t_worker *worker_existente = NULL;
 
@@ -199,40 +220,48 @@ void atender_conexion(int socket)
                     break;
                 }
             }
-            pthread_mutex_unlock(&mx_workers);
 
             if (worker_existente != NULL)
             {
+                // Caso 1: DISPATCH ya llegó (o el Worker ya existía)
                 worker_existente->socket_interrupt = socket;
                 worker = worker_existente;
-                pthread_mutex_lock(&mx_workers);
+
                 int cant_workers = list_size(workers_conectados);
                 pthread_mutex_unlock(&mx_workers);
 
                 log_info(master_logger, "## Socket INTERRUPT conectado para Worker %d - Total Workers: %d", identificador, cant_workers);
 
-                // Ahora que ambos sockets están conectados, intentar planificar
-                if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0)
+                // Intentar planificar solo si el DISPATCH ya está conectado
+                if (worker_existente->socket_dispatch != -1)
                 {
-                    planificar_fifo();
-                }
-                else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0)
-                {
-                    planificar_prioridades();
+                    if (strcmp(ALGORITMO_PLANIFICACION, "FIFO") == 0)
+                    {
+                        planificar_fifo();
+                    }
+                    else if (strcmp(ALGORITMO_PLANIFICACION, "PRIORIDADES") == 0)
+                    {
+                        planificar_prioridades();
+                    }
                 }
             }
             else
             {
+                // Caso 2: DISPATCH AÚN NO LLEGÓ (Crea el stub temporalmente)
+                worker = malloc(sizeof(t_worker));
+                worker->id = identificador;
+                worker->ocupado = false;
+                worker->query_id = -1;
+                worker->socket_dispatch = -1;      // Esperando DISPATCH
+                worker->socket_interrupt = socket; // Asignar este socket
+
+                list_add(workers_conectados, worker);
+
+                log_info(master_logger, "Worker %d (Interrupt) conectado antes que Dispatch. Esperando conexión Dispatch...", identificador);
                 pthread_mutex_unlock(&mx_workers);
-                log_error(master_logger, "Worker %d intentó conectar socket INTERRUPT sin haber conectado DISPATCH primero",
-                          identificador);
             }
 
             free(un_buffer);
-
-            // IMPORTANTE: El socket INTERRUPT no debe quedarse en loop
-            // Este socket será usado sincrónicamente por desalojar_query()
-            // Terminar el thread aquí
             return;
         }
         case MENSAJE_LECTURA:
@@ -466,10 +495,10 @@ void manejar_desconexion_qc(query_t *query, int qc_socket)
             pthread_mutex_unlock(&mx_workers);
 
             log_info(master_logger,
-                 "## Se desconecta un Query Control. "
-                 "Se finaliza la Query <%d> con prioridad <%d>. "
-                 "Nivel multiprocesamiento <%d>",
-                 query->query_id, query->prioridad, cant_workers);
+                     "## Se desconecta un Query Control. "
+                     "Se finaliza la Query <%d> con prioridad <%d>. "
+                     "Nivel multiprocesamiento <%d>",
+                     query->query_id, query->prioridad, cant_workers);
         }
         else
         {
